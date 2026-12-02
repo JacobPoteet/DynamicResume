@@ -29,6 +29,7 @@ python build.py submit <app> [--date YYYY-MM-DD]   # freeze the PDFs as sent (no
 python build.py unsubmit <app>       # make it editable again
 python build.py track <app> [stage] [--date --note --scheduled --format --length --with "Name, Role"]   # log what happened after sending; no stage prints the history
 python build.py prep <app> [--round N] [--show]   # headless Claude prep sheet for the latest (or that round's) interview; --show prints the saved one
+python build.py export <app> [--format txt|docx] [--out DIR]   # Word and plain text copies from the same data as the PDFs; default build/<app>/export/
 python build.py build-all --example  # --example (before or after the subcommand) uses examples/
 ```
 

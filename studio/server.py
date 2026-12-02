@@ -19,6 +19,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 import build
 from build import HOME, ROOT, BuildError
 from studio.draft import Drafts, claude_path
+from studio import export as export_tools
 from studio import gaps as gap_tools
 from studio import prep as prep_tools
 from studio.fit import STOP, fit_app
@@ -33,7 +34,8 @@ LOCK = threading.Lock()  # one typst build or file write at a time
 class Download:
     """What a route returns to send a file to save instead of JSON."""
     def __init__(self, text, ctype, filename):
-        self.data, self.ctype, self.filename = text.encode("utf-8"), ctype, filename
+        self.data = text.encode("utf-8") if isinstance(text, str) else text
+        self.ctype, self.filename = ctype, filename
 
 
 class Studio:
@@ -236,6 +238,33 @@ def finalize(s, body, q, name):
 def send_text(s, body, q, name):
     with LOCK:  # after a save already on its way, so the text is what the page last showed
         return s.ws.send_text(name)
+
+
+EXPORT_TYPES = {"txt": "text/plain; charset=utf-8",
+                "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+
+
+# Exports and the ATS view only read: a submitted application gives what was sent.
+@route("GET", "/api/apps/([^/]+)/export/(resume|letter)\\.(txt|docx)")
+def export_file(s, body, q, name, kind, fmt):
+    with LOCK:  # after a save already on its way
+        data, filename = export_tools.one(s.ws.app_dir(name), s.ws.master_path, kind, fmt)
+    return Download(data, EXPORT_TYPES[fmt], filename)
+
+
+@route("GET", "/api/apps/([^/]+)/ats-text")
+def ats_text(s, body, q, name):
+    """The text pypdf reads from each PDF, as the ATS test reads it, and whether that PDF is current."""
+    app = s.ws.app_dir(name)
+    with LOCK:
+        master, tailor, _ = export_tools.inputs(app, s.ws.master_path)
+        sent = build.submission(app)
+        status = None if sent else s.ws.pdf_status(app, tailor)
+        out = {"submitted": sent}
+        for kind in export_tools.KINDS:
+            out[kind] = export_tools.ats_text(app, master, tailor, kind)
+            out[kind]["stale"] = bool(status and status[kind]["stale"])
+    return out
 
 
 @route("POST", "/api/apps/([^/]+)/submit")

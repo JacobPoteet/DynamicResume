@@ -228,7 +228,9 @@ def test_the_app_scripts_share_one_scope_without_clashing():
     """The scripts load as plain globals, so a repeated function name silently replaces the first."""
     pattern = re.compile(r"^(?:async )?function (\w+)|^(?:const|let) (\w+)", re.M)
     names = []
-    for script in ("app.js", "tracker.js"):
-        text = (ROOT / "studio" / "static" / script).read_text(encoding="utf-8")
+    scripts = sorted((ROOT / "studio" / "static").glob("*.js"))
+    assert {"app.js", "tracker.js", "export.js"} <= {p.name for p in scripts}
+    for script in scripts:
+        text = script.read_text(encoding="utf-8")
         names += [a or b for a, b in pattern.findall(text)]
     assert sorted(n for n in set(names) if names.count(n) > 1) == []

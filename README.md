@@ -51,6 +51,8 @@ Improving a bullet in the master improves it everywhere, and every application s
 
 **ATS-friendly output.** Single column, real text, standard section names, no icons, and each role's company repeated so autofill parsers never mistake a team name for an employer. Template changes are checked with `pypdf` text extraction. PDFs carry a title and author, and contact and project URLs are links.
 
+**Word and plain text copies.** Some portals want a DOCX or pasted text. Export in the editor downloads the resume and letter as `.docx` or `.txt`, with the same bullets and wording as the PDFs: one column, Word's own heading and bullet list styles, Calibri, and no tables or text boxes. The same dialog shows the text an ATS reads from each PDF, using the reader the ATS tests use. `python build.py export <app>` writes the files to `build/<app>/export/`. A submitted application exports what you sent.
+
 **Matching cover letters.** Write plain paragraphs with a blank line between them. `cover-letter.md` is not rendered as Markdown: bold, links and lists print as typed, so the build warns when it finds any. The letter shares the resume's header, colors and margins.
 
 **Submitted applications stay as sent.** When you are ready to send an application, choose Send. One dialog rebuilds PDFs that are missing or out of date, copies the letter, each role's bullets and your contact details as plain text for application forms, and opens the posting. The app never sends anything itself: once you have applied, give the date and choose Mark sent. The PDFs are frozen exactly as they are, with the tailor, letter, listing and master that made them, in the application's `submitted/` folder. Builds skip it, the app opens it read-only and shows the PDFs you sent beside the bullets, letter and listing as they were, and the master is free to change without touching it. When a studio calls you back, you can open the resume they actually have. Unsubmit makes it editable again.
@@ -113,6 +115,7 @@ python build.py submit <app> [--date YYYY-MM-DD]   # freeze the PDFs as sent; bu
 python build.py unsubmit <app>        # make a submitted application editable again
 python build.py track <app> [stage] [--date --note --scheduled --format --length --with "Name, Role"]   # log or show its history
 python build.py prep <app> [--round N] [--show]   # an interview prep sheet and thank-you email from Claude Code
+python build.py export <app> [--format txt|docx] [--out DIR]   # Word and plain text copies, in build/<app>/export/
 ```
 
 Add `--example` to any command to use `examples/` instead of your own data. `build <app> --template <name>` tries another template without changing the application (the trial PDF goes to `build/<app>/`).

@@ -261,6 +261,7 @@ async function showEditor(name, tab) {
   const tools = sub ? `
       <span class="pill good" title="Builds skip this application">Submitted ${esc(fmtDay(sub.date))}</span>
       <span class="row">${["resume", "letter"].filter((k) => sub[k]).map((k) => `<a class="pill" href="${sentUrl(sub[k])}" target="_blank" title="The PDF as sent">${k === "resume" ? "Resume" : "Letter"} as sent</a>`).join("")}</span>
+      <button id="export" title="Word and plain text copies, and the text an ATS reads from the PDFs">Export</button>
       <button id="unsubmit" title="Make this application editable again">Unsubmit</button>` : `
       <label class="row muted" style="font-size:13px"><span class="tpl-word">Template</span>
         <select id="tpl" aria-label="Resume template">${S.init.templates.map((x) => `<option ${x === tpl ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
@@ -269,6 +270,7 @@ async function showEditor(name, tab) {
         <select id="paper" aria-label="Paper size">${S.init.papers.map((x) => `<option value="${esc(x)}" ${x === paper ? "selected" : ""}>${x === "letter" ? "US Letter" : esc(x.toUpperCase())}</option>`).join("")}</select>
       </label>
       <span id="pdf-state"></span>
+      <button id="export" title="Word and plain text copies, and the text an ATS reads from the PDFs">Export</button>
       <button id="submit" title="Rebuild the PDFs, copy text for forms, open the posting and mark it sent">Send</button>
       <button class="primary" id="finalize">Build PDFs</button>`;
   view(`<div class="editor">
@@ -288,6 +290,7 @@ async function showEditor(name, tab) {
   renderImpact();
   renderFitReport();
   TABS[tab].left();
+  $("#export").onclick = () => openExport(name);
   const kind = TABS[tab].preview;
   if (sub) return showSent(kind);
   renderPdfState();
