@@ -14,6 +14,8 @@ The Edit tab (`studio/static/app.js`, the master section) covers the whole file:
 
 Ids of new items come from the first name or text entered. An id can change only while nothing uses it, and pointers to it (`variant_of`, a position's `game`) follow; a renamed bullet loses any YAML comment attached to it, because `merge` matches list items by id. Edits collect in `M.draft` and are written together on Save. The client checks required fields and date shapes first (`masterProblems`). The server then refuses (Edit or Raw YAML) blank required fields and repeated ids (`check_fields`), and any save that takes away what an unsubmitted application names: a bullet removed, renamed or moved; a position, project, game or skill group removed or renamed; or a game a position still points at (`check_removals`). After a save, the page shows which applications the change affects.
 
+The History tab (`#/master/history`, `renderMasterHistory`) lists the versions in `snapshots/master-history/`, newest first. Each file is the master as it was until the save its name dates, so its diff defaults to what that next save changed, with a switch to what restoring it would change now. `changes.compare_master` names bullets added, removed, reworded, moved or edited and section, contact and order changes; a line diff of the YAML sits under it for comments and layout. Restore (`POST /api/master/history/<name>/restore`) goes through `save_master_text`, so it gets the same checks as any save and keeps the master it replaces.
+
 The app's scripts load as plain globals, so a new top-level name must not repeat one in another script or the same file. A test checks this.
 
 ### Submitted applications

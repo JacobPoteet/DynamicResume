@@ -94,3 +94,94 @@ def compare(master, old, new, old_letter, new_letter):
     if letter:
         out["letter"] = letter
     return out
+
+
+# ---------- the master ----------
+
+BULLET_FIELDS = (("short", "Short text"), ("tags", "Tags"), ("priority", "Priority"), ("variant_of", "Variant of"))
+SECTIONS = (("positions", "Position", "id"), ("projects", "Project", "id"), ("games", "Game", "id"),
+            ("education", "Education", "school"), ("skills", "Skill group", "group"))
+
+
+def _show(v):
+    if v is None or v == "" or v == []:
+        return "(none)"
+    return ", ".join(map(str, v)) if isinstance(v, list) else str(v)
+
+
+def _owner_label(kind, o):
+    return _where(kind, o, o.get("id", "")) if kind in ("positions", "projects") else str(o.get("name") or o.get("school") or o.get("group") or "")
+
+
+def _bullets(master):
+    """Bullet id -> (where it sits, the bullet), across positions and projects."""
+    out = {}
+    for kind in ("positions", "projects"):
+        for o in master.get(kind) or []:
+            for b in o.get("bullets") or []:
+                if isinstance(b, dict) and b.get("id"):
+                    out[b["id"]] = (_owner_label(kind, o), b)
+    return out
+
+
+def _items(master, kind, key):
+    return {str(o.get(key)): o for o in master.get(kind) or [] if isinstance(o, dict) and o.get(key) is not None}
+
+
+def compare_master(old, new):
+    """What changed from one master to another, as rows the app lists: bullets added, removed,
+    reworded, moved or edited, and sections, contact details and order changes."""
+    old, new = old or {}, new or {}
+    rows = []
+    was, now = _bullets(old), _bullets(new)
+    for i, (where, b) in now.items():
+        if i not in was:
+            rows.append({"kind": "bullet", "change": "added", "id": i, "where": where, "text": b.get("text", "")})
+            continue
+        before_where, a = was[i]
+        if before_where != where:
+            rows.append({"kind": "bullet", "change": "moved", "id": i, "where": where, "text": b.get("text", ""),
+                         "before": before_where})
+        if a.get("text") != b.get("text"):
+            rows.append({"kind": "bullet", "change": "reworded", "id": i, "where": where, "text": b.get("text", ""),
+                         "before": a.get("text", "")})
+        fields = [{"label": label, "before": _show(a.get(f)), "after": _show(b.get(f))}
+                  for f, label in BULLET_FIELDS if a.get(f) != b.get(f)]
+        if fields:
+            rows.append({"kind": "bullet", "change": "edited", "id": i, "where": where, "text": b.get("text", ""),
+                         "fields": fields})
+    rows += [{"kind": "bullet", "change": "removed", "id": i, "where": where, "text": b.get("text", "")}
+             for i, (where, b) in was.items() if i not in now]
+    for kind, label, key in SECTIONS:
+        a, b = _items(old, kind, key), _items(new, kind, key)
+        for k, o in b.items():
+            if k not in a:
+                rows.append({"kind": kind, "change": "added", "where": label, "text": _owner_label(kind, o)})
+                continue
+            fields = [{"label": f, "before": _show(a[k].get(f)), "after": _show(o.get(f))}
+                      for f in dict.fromkeys([*a[k], *o]) if f != "bullets" and a[k].get(f) != o.get(f)]
+            if fields:
+                rows.append({"kind": kind, "change": "edited", "where": label, "text": _owner_label(kind, o), "fields": fields})
+        rows += [{"kind": kind, "change": "removed", "where": label, "text": _owner_label(kind, o)}
+                 for k, o in a.items() if k not in b]
+        if [k for k in a if k in b] != [k for k in b if k in a]:
+            rows.append({"kind": kind, "change": "order", "where": label, "text": f"{label} order changed"})
+    for kind in ("positions", "projects"):
+        a, b = _items(old, kind, "id"), _items(new, kind, "id")
+        for k in a.keys() & b.keys():
+            x = [x.get("id") for x in a[k].get("bullets") or [] if isinstance(x, dict)]
+            y = [y.get("id") for y in b[k].get("bullets") or [] if isinstance(y, dict)]
+            if _moved(x, y):
+                rows.append({"kind": "bullet", "change": "order", "where": _owner_label(kind, b[k]), "text": "Bullet order changed"})
+    a, b = old.get("basics") or {}, new.get("basics") or {}
+    fields = [{"label": f, "before": _show(a.get(f)), "after": _show(b.get(f))}
+              for f in dict.fromkeys([*a, *b]) if a.get(f) != b.get(f)]
+    if fields:
+        rows.append({"kind": "basics", "change": "edited", "where": "Contact details", "text": "", "fields": fields})
+    return rows
+
+
+def text_diff(old, new, limit=600):
+    """A line diff of two YAML texts, for changes the rows above do not name (comments, layout)."""
+    lines = list(difflib.unified_diff((old or "").splitlines(), (new or "").splitlines(), lineterm="", n=2))[2:]
+    return {"lines": lines[:limit], "more": max(0, len(lines) - limit)}

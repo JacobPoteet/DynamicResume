@@ -120,7 +120,7 @@ async function route() {
   saveLetter();
   saveListing();
   const go = a === "app" && b ? showEditor(b, c || "resume")
-    : a === "master" ? showMaster(b === "raw" ? "raw" : b === "gaps" ? "gaps" : "bullets")
+    : a === "master" ? showMaster(["raw", "gaps", "history"].includes(b) ? b : "bullets")
     : a === "snapshots" ? showSnapshots()
     : showHome(["list", "timeline", "stats"].includes(a) ? a : "board");
   go.catch((e) => view(`<div class="page"><div class="card"><div class="bd">${esc(e.message)}</div></div></div>`));
@@ -1782,7 +1782,7 @@ async function showMaster(mode = "bullets") {
     <div class="page ${mode === "bullets" ? "m-page" : ""}" style="padding-bottom:20px">
       <div class="row" style="margin-bottom:14px">
         <h1>Master</h1>
-        <nav class="tabs"><a href="#/master" class="${mode === "bullets" ? "on" : ""}">Edit</a><a href="#/master/raw" class="${mode === "raw" ? "on" : ""}">Raw YAML</a><a href="#/master/gaps" class="${mode === "gaps" ? "on" : ""}">Gaps</a></nav>
+        <nav class="tabs"><a href="#/master" class="${mode === "bullets" ? "on" : ""}">Edit</a><a href="#/master/raw" class="${mode === "raw" ? "on" : ""}">Raw YAML</a><a href="#/master/gaps" class="${mode === "gaps" ? "on" : ""}">Gaps</a><a href="#/master/history" class="${mode === "history" ? "on" : ""}">History</a></nav>
         <span class="grow"></span><span class="muted" style="font-size:12px">${esc(S.init.example ? "examples/data/master.yaml" : "data/master.yaml")} · <span id="m-total"></span></span>
         <button class="small" data-mact="check" title="Rebuild every unsubmitted application into build/check/ and report what changed">Check applications</button>
       </div>
@@ -1805,6 +1805,7 @@ function renderMasterBody() {
   if (!body) return;
   $("#m-total").textContent = plural(owners().reduce((n, o) => n + (o.bullets || []).length, 0), "bullet");
   if (M.mode === "gaps") return renderGaps();
+  if (M.mode === "history") return renderMasterHistory();
   if (M.mode === "raw") {
     body.innerHTML = `<p class="muted" style="margin:0;font-size:13px">The whole file, comments included. Saving checks that it parses and builds before writing,
       and refuses to take away anything an unsubmitted application uses.</p>
@@ -2831,6 +2832,114 @@ document.addEventListener("keydown", (e) => {
     saveLetter();
     saveListing();
   }
+});
+
+// ---------- master history ----------
+
+// "2026-12-02 10:15:03" (the server's local time) -> "Dec 2, 2026, 10:15:03".
+function fmtStamp(s) {
+  const [d, t] = String(s).split(" ");
+  const [y, m, day] = d.split("-").map(Number);
+  const [hh, mm, ss] = (t || "").split(":").map(Number);
+  const when = new Date(y, m - 1, day, hh || 0, mm || 0, ss || 0);
+  return isNaN(when) ? String(s) : when.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
+const CHANGE_LABEL = { added: ["Added", "good"], removed: ["Removed", "bad"], reworded: ["Reworded", "warn"],
+  moved: ["Moved", "plain"], edited: ["Edited", "plain"], order: ["Order", "plain"] };
+
+// Rows from changes.compare_master, then the YAML line diff behind a disclosure.
+function masterDiff(d) {
+  if (d.same) return `<p class="muted" style="margin:0">No difference.</p>`;
+  const rows = (d.rows || []).map((r) => {
+    const [label, tone] = CHANGE_LABEL[r.change] || [r.change, "plain"];
+    const fields = (r.fields || []).map((f) => `<div class="faint">${esc(f.label)}: ${esc(f.after)} <span class="muted">(was ${esc(f.before)})</span></div>`).join("");
+    const before = r.before != null ? `<div class="faint">${r.change === "moved" ? "From" : "Was"}: ${esc(r.before)}</div>` : "";
+    return `<li><span class="pill ${tone}">${esc(label)}</span> <span class="muted">${esc(r.where)}${r.text ? ":" : ""}</span> ${esc(r.text)}${before}${fields}</li>`;
+  }).join("");
+  const lines = (d.text?.lines || []).map((l) => `<span class="${l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@@") ? "hunk" : ""}">${esc(l)}</span>`).join("");
+  const note = d.rows == null ? `<p class="muted" style="margin:0">One side does not parse as YAML, so only the line diff is shown.</p>`
+    : !d.rows.length ? `<p class="muted" style="margin:0">Only comments or layout differ.</p>` : "";
+  return `${note}${rows ? `<ul class="fit-list diff-rows">${rows}</ul>` : ""}
+    ${lines ? `<details class="diff-text" ${d.rows == null ? "open" : ""}><summary>YAML lines</summary><pre class="diff-lines">${lines}${d.text.more ? `<span class="hunk">… ${d.text.more} more lines</span>` : ""}</pre></details>` : ""}`;
+}
+
+async function renderMasterHistory() {
+  const body = $("#mbody");
+  body.innerHTML = `<p class="muted">Loading…</p>`;
+  const { versions } = await api("GET", "/api/master/history");
+  if (M.mode !== "history" || $("#mbody") !== body) return;
+  const intro = `<p class="muted" style="margin:0;font-size:13px">Each save of the master keeps the version it replaced (the latest 50).
+    Open one to see what the save after it changed, or compare it with the master now. Restoring one is a save like any other:
+    it refuses to take away what an unsubmitted application uses, and the master it replaces is kept here too.</p>`;
+  if (!versions.length) {
+    body.innerHTML = `${intro}<section class="card"><div class="empty">No kept versions yet. Save the master once and the version before it shows here.</div></section>`;
+    return;
+  }
+  const rows = versions.map((v) => {
+    const what = !v.parses ? `<span class="pill warn">Does not parse</span>` : v.same ? "Saved again unchanged"
+      : v.changes === 0 ? "Comments or layout changed" : `${plural(v.changes, "change")} in the save after it`;
+    return `<li data-hist="${esc(v.name)}">
+      <div class="row">
+        <div class="grow"><strong>Before the save on ${esc(fmtStamp(v.saved))}</strong>
+          <div class="muted" style="font-size:12px">${what} · ${(v.size / 1024).toFixed(1)} KB${v.is_current ? ` · <span class="pill good">Same as now</span>` : ""}</div></div>
+        <button class="small" data-hact="open" aria-expanded="false">Show changes</button>
+        <button class="small" data-hact="restore" ${v.is_current || !v.parses ? "disabled" : ""} title="${v.is_current ? "The master already matches this version" : "Make this version the master again"}">Restore</button>
+      </div>
+      <div class="hist-diff stack" hidden></div>
+    </li>`;
+  }).join("");
+  body.innerHTML = `${intro}<section class="card"><ul class="snap-list hist-list">${rows}</ul></section>`;
+}
+
+async function showVersionDiff(li, against) {
+  const box = $(".hist-diff", li);
+  box.hidden = false;
+  $("[data-hact=open]", li).textContent = "Hide changes";
+  $("[data-hact=open]", li).setAttribute("aria-expanded", "true");
+  box.innerHTML = `<p class="muted" style="margin:0">Loading…</p>`;
+  try {
+    const d = await api("GET", `/api/master/history/${enc(li.dataset.hist)}?against=${against}`);
+    box.innerHTML = `<div class="row"><span class="seg" role="group" aria-label="Compare with">
+        <button data-hact="next" aria-pressed="${against === "next"}" title="What the save after this version changed">What the next save changed</button>
+        <button data-hact="current" aria-pressed="${against === "current"}" title="What restoring this version would change in the master now">Restoring it would change</button>
+      </span></div>${masterDiff(d)}`;
+  } catch (e) {
+    box.innerHTML = `<span class="pill bad">${esc(e.message)}</span>`;
+  }
+}
+
+async function restoreVersion(name, saved) {
+  if (!await confirmDlg({ title: "Restore this master version?", body: `The master goes back to how it was before the save on ${saved}. The master now is kept in the history, so you can switch back.`, ok: "Restore" })) return;
+  try {
+    const r = await api("POST", `/api/master/history/${enc(name)}/restore`);
+    S.versions = { ...S.versions, ...r.versions };
+    S.master = null;
+    await loadMaster();
+    renderMasterBody();
+    toast("Restored that version of the master. The one it replaced is at the top of the history.", false, 7000);
+    runImpact();
+  } catch (e) {
+    toast(esc(e.message), true, 10000);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-hact]");
+  const li = b?.closest("[data-hist]");
+  if (!li) return;
+  const act = b.dataset.hact;
+  if (act === "open") {
+    const box = $(".hist-diff", li);
+    if (!box.hidden) {
+      box.hidden = true;
+      b.textContent = "Show changes";
+      return b.setAttribute("aria-expanded", "false");
+    }
+    return showVersionDiff(li, "next");
+  }
+  if (act === "next" || act === "current") return showVersionDiff(li, act);
+  if (act === "restore") restoreVersion(li.dataset.hist, $("strong", li).textContent.replace(/^Before the save on /, ""));
 });
 
 // ---------- snapshots ----------

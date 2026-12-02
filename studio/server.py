@@ -408,6 +408,23 @@ def put_master(s, body, q):
             "versions": s.versions(), "warnings": warnings}
 
 
+@route("GET", "/api/master/history")
+def master_history(s, body, q):
+    return {"versions": s.ws.master_history()}
+
+
+@route("GET", "/api/master/history/([^/]+)")
+def master_version(s, body, q, name):
+    return s.ws.master_version_diff(name, q.get("against", ["next"])[0])
+
+
+@route("POST", "/api/master/history/([^/]+)/restore")
+def restore_master_version(s, body, q, name):
+    with LOCK:
+        r = s.ws.restore_master_version(name)
+    return {**r, "versions": s.versions()}
+
+
 @route("POST", "/api/master/start-from-demo")
 def start_from_demo(s, body, q):
     with LOCK:

@@ -21,10 +21,11 @@ from ruamel.yaml.error import YAMLError
 import build
 from build import ROOT, BuildError
 from studio import ics, job, send, tracking
-from studio.changes import compare
+from studio.changes import compare, compare_master, text_diff
 
 HISTORY_KEEP = 50
 APP_NAME = re.compile(r"^[^\W_][\w.-]*$")  # \w: letters and digits in any script, plus _
+HISTORY_NAME = re.compile(r"^master_(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})_(?P<time>[0-9]{6})(?:_[0-9]{1,6})?\.yaml$")
 SNAP_NAME = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{6}[A-Za-z0-9_-]*\.zip$")
 DATE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
 FROZEN = ("tailor.yaml", "cover-letter.md", "listing.md", "listing.yaml", job.FILE)  # copied next to the sent PDFs
@@ -336,6 +337,74 @@ class Workspace:
         for old in sorted(self.history_dir.glob("master_*.yaml"))[:-HISTORY_KEEP]:
             old.unlink()
         self.master_path.write_text(text, encoding="utf-8", newline="\n")
+
+    # ----- master history -----
+
+    def _history_files(self):
+        """Kept versions, oldest first. Each one is the master as it was until the save its name dates."""
+        if not self.history_dir.is_dir():
+            return []
+        return sorted(p for p in self.history_dir.glob("master_*.yaml") if HISTORY_NAME.match(p.name))
+
+    def _history_file(self, name):
+        if not HISTORY_NAME.match(name or ""):
+            raise BuildError(f"no kept master version named {name!r}")
+        p = self.history_dir / name
+        if not p.is_file():
+            raise BuildError(f"no kept master version named {name}")
+        return p
+
+    @staticmethod
+    def _history_when(name):
+        m = HISTORY_NAME.match(name)
+        return f"{m['date']} {m['time'][:2]}:{m['time'][2:4]}:{m['time'][4:]}"
+
+    @staticmethod
+    def _parse(text):
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError:
+            return None
+        return data if isinstance(data, dict) else None
+
+    def master_history(self):
+        """Kept versions, newest first, each with a count of what the save that replaced it changed."""
+        files = self._history_files()
+        texts = [p.read_text(encoding="utf-8") for p in files] + [self.master_text()]
+        parsed = [self._parse(t) for t in texts]
+        out = []
+        for i, p in enumerate(files):
+            same = texts[i] == texts[i + 1]
+            rows = compare_master(parsed[i], parsed[i + 1]) if parsed[i] is not None and parsed[i + 1] is not None else None
+            out.append({"name": p.name, "saved": self._history_when(p.name), "size": len(texts[i].encode("utf-8")),
+                        "parses": parsed[i] is not None, "same": same,
+                        "changes": None if rows is None else len(rows), "is_current": texts[i] == texts[-1]})
+        return list(reversed(out))
+
+    def master_version_diff(self, name, against="next"):
+        """How a kept version differs from the one after it (what that save changed), or, with
+        against="current", what restoring it would change in the master as it is now."""
+        p = self._history_file(name)
+        files = self._history_files()
+        old = p.read_text(encoding="utf-8")
+        if against == "current":
+            a, b = self.master_text(), old
+        else:
+            later = files[files.index(p) + 1:]
+            a, b = old, later[0].read_text(encoding="utf-8") if later else self.master_text()
+        pa, pb = self._parse(a), self._parse(b)
+        rows = compare_master(pa, pb) if pa is not None and pb is not None else None
+        return {"name": name, "saved": self._history_when(name), "against": "current" if against == "current" else "next",
+                "rows": rows, "text": text_diff(a, b), "same": a == b}
+
+    def restore_master_version(self, name):
+        """Put a kept version back as the master. It goes through the same checks as any save, so
+        it cannot take away what an unsubmitted application uses, and the master it replaces is kept."""
+        text = self._history_file(name).read_text(encoding="utf-8")
+        if text == self.master_text():
+            raise BuildError("that version is the same as the master now")
+        self.save_master_text(text)
+        return {"restored": name, "saved": self._history_when(name)}
 
     def bullet_usage(self):
         """Bullet id -> application names that select or override it."""
