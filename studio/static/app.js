@@ -120,8 +120,8 @@ async function route() {
   saveLetter();
   saveListing();
   const go = a === "app" && b ? showEditor(b, c || "resume")
-    : a === "master" ? showMaster(b === "raw" ? "raw" : b === "gaps" ? "gaps" : "bullets")
-    : a === "snapshots" ? showSnapshots()
+    : a === "master" ? showMaster(["raw", "gaps", "history"].includes(b) ? b : "bullets")
+    : a === "snapshots" ? (b ? showSnapshot(b) : showSnapshots())
     : showHome(["list", "timeline", "stats"].includes(a) ? a : "board");
   go.catch((e) => view(`<div class="page"><div class="card"><div class="bd">${esc(e.message)}</div></div></div>`));
 }
@@ -241,6 +241,10 @@ async function loadApp(name) {
   S.usage = m.usage;
   S.app = app;
   normalizeTailor(app.tailor);
+  // Coming back to the same application keeps its undo steps. A reload after an outside edit
+  // (a draft, a text editor) becomes one more step, so Undo can take it back.
+  if (UNDO.owner === name && !app.submitted) UNDO.record(tailorState());
+  else UNDO.reset(app.submitted ? null : tailorState(), name);
   S.previews = {};
   S.versions = v;
   S.conflict = S.keep = null;
@@ -263,6 +267,9 @@ async function showEditor(name, tab) {
       <span class="row">${["resume", "letter"].filter((k) => sub[k]).map((k) => `<a class="pill" href="${sentUrl(sub[k])}" target="_blank" title="The PDF as sent">${k === "resume" ? "Resume" : "Letter"} as sent</a>`).join("")}</span>
       <button id="export" title="Word and plain text copies, and the text an ATS reads from the PDFs">Export</button>
       <button id="unsubmit" title="Make this application editable again">Unsubmit</button>` : `
+      <span class="seg" role="group" aria-label="Undo and redo">
+        <button id="undo" data-undo="undo" aria-keyshortcuts="Control+Z">Undo</button><button id="redo" data-undo="redo" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button>
+      </span>
       <label class="row muted" style="font-size:13px"><span class="tpl-word">Template</span>
         <select id="tpl" aria-label="Resume template">${S.init.templates.map((x) => `<option ${x === tpl ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
       </label>
@@ -294,6 +301,7 @@ async function showEditor(name, tab) {
   const kind = TABS[tab].preview;
   if (sub) return showSent(kind);
   renderPdfState();
+  renderUndo();
   $("#tpl").onchange = (e) => {
     t.template = e.target.value;
     if (S.tab === "resume") renderResumeLeft();  // the Games section comes and goes with the template
@@ -403,7 +411,9 @@ let saveSeq = 0;
 let savePending = false;
 let savesInFlight = 0;
 
-function queueSave(delay = 300) {
+// `typing` names a text field, so its keystrokes make one undo step.
+function queueSave(delay = 300, typing = null) {
+  if (S.app && UNDO.owner === S.app.name && UNDO.record(tailorState(), typing)) renderUndo();
   savePending = true;
   status("Unsaved changes", "dirty");
   clearTimeout(saveTimer);
@@ -448,6 +458,65 @@ async function saveNow() {
 window.addEventListener("beforeunload", (e) => {
   commitStudio();
   if (savePending) { saveNow(); e.preventDefault(); }
+});
+
+// ----- undo and redo (studio/static/undo.js keeps the steps) -----
+
+const UNDO = new EditHistory();
+const tailorState = () => JSON.stringify(cleanTailor(S.app.tailor));
+
+function renderUndo() {
+  const pairs = [["#undo", UNDO.past.at(-1), "Undo", "Ctrl+Z"], ["#redo", UNDO.future.at(-1), "Redo", "Ctrl+Shift+Z"]];
+  for (const [sel, target, word, keys] of pairs) {
+    const b = $(sel);
+    if (!b) continue;
+    b.disabled = target == null;
+    b.title = target == null ? `Nothing to ${word.toLowerCase()}`
+      : `${word}: ${describeStep(word === "Undo" ? target : UNDO.current, word === "Undo" ? UNDO.current : target)} (${keys})`;
+  }
+}
+
+// Both name the step itself, in the direction it was made: undoing "1 bullet removed" puts it back.
+const describeStep = (from, to) => describeTailorChange(JSON.parse(from), JSON.parse(to));
+
+function stepTailor(dir) {
+  if (!S.app || S.app.submitted || UNDO.owner !== S.app.name) return;
+  if (S.conflict) return toast(CHOOSE_FIRST, true);
+  commitStudio();  // a studio name typed but not yet left counts as the latest step
+  const before = UNDO.current;
+  const state = dir === "undo" ? UNDO.undo() : UNDO.redo();
+  if (state == null) return toast(`Nothing to ${dir}.`);
+  S.app.tailor = normalizeTailor(JSON.parse(state));
+  UNDO.current = tailorState();  // the same state as the page will save it, so the save is not a new step
+  S.ui.editing = null;
+  delete S.previews.letter;  // the greeting, closing or paper may have changed
+  const t = S.app.tailor;
+  if ($("#tpl")) $("#tpl").value = t.template || S.init.default_template;
+  if ($("#paper")) $("#paper").value = t.paper || S.master.basics?.paper || S.init.default_paper;
+  renderTitle();
+  rerenderLeft();
+  renderUndo();
+  queueSave(0);
+  toast(dir === "undo" ? `Undid: ${esc(describeStep(state, before))}` : `Redid: ${esc(describeStep(before, state))}`);
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-undo]");
+  if (b) stepTailor(b.dataset.undo);
+});
+
+// Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) step through tailor edits. Inside a text box they stay
+// the browser's own text undo.
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !S.app || !$("#undo")) return;
+  const k = e.key.toLowerCase();
+  const dir = k === "z" ? (e.shiftKey ? "redo" : "undo") : k === "y" && !e.shiftKey ? "redo" : null;
+  if (!dir || document.querySelector("dialog[open]")) return;
+  const el = document.activeElement;
+  if (el?.isContentEditable || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" ||
+      (el?.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(el.type))) return;
+  e.preventDefault();
+  stepTailor(dir);
 });
 
 // ----- outside edits: the server will not save over a file that changed on disk -----
@@ -978,7 +1047,7 @@ document.addEventListener("input", (e) => {
   } else {
     return;
   }
-  queueSave(600);
+  queueSave(600, `field:${el.dataset.field}`);
 });
 
 // The studio name is saved when the field is left, not on each keystroke. Saving a new name
@@ -1588,6 +1657,7 @@ async function runFit(btn) {
     if (S.app?.name !== name) return;
     S.versions = { ...S.versions, ...r.versions };
     S.app.tailor = normalizeTailor(r.tailor);
+    if (UNDO.owner === name && UNDO.record(tailorState())) renderUndo();  // the fit saved already; Undo takes it back
     S.app.pdfs = r.pdfs;
     S.app.changes = r.changes;
     S.previews.resume = r.preview;
@@ -1650,25 +1720,32 @@ function renderChanges() {
   if (!el) return;
   const c = S.app.changes;
   if (!c) return (el.innerHTML = "");
-  const rows = (items, html) => items?.length ? items.map(html).join("") : "";
-  const group = (title, list) => (list ? `<div><strong>${esc(title)}</strong><ul class="fit-list">${list}</ul></div>` : "");
-  const bullet = (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}</li>`;
+  el.innerHTML = `<details class="changes" ${S.ui.changesOpen ? "open" : ""}>
+    <summary><strong>Changed since ${esc(c.since)}</strong> <span class="muted">${esc(changeCounts(c))}</span></summary>
+    <div class="stack">${changeGroups(c)}</div>
+  </details>`;
+  el.firstElementChild.ontoggle = (e) => (S.ui.changesOpen = e.target.open);
+}
+
+// studio/changes.py `compare` output: a one-line count, and the groups in full.
+function changeCounts(c) {
   const counts = [["added", c.added], ["removed", c.removed], ["moved", c.moved], ["reworded", c.reworded]]
     .filter(([, v]) => v?.length).map(([k, v]) => `${v.length} ${k}`);
   if (c.fields?.length) counts.push(plural(c.fields.length, "other change"));
   if (c.letter?.length) counts.push("letter changed");
-  el.innerHTML = `<details class="changes" ${S.ui.changesOpen ? "open" : ""}>
-    <summary><strong>Changed since ${esc(c.since)}</strong> <span class="muted">${esc(counts.join(", "))}</span></summary>
-    <div class="stack">
-      ${group("Added", rows(c.added, bullet))}
-      ${group("Removed", rows(c.removed, bullet))}
-      ${group("Moved", rows(c.moved, bullet))}
-      ${group("Reworded", rows(c.reworded, (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}<div class="faint">Was: ${esc(b.before)}</div></li>`))}
-      ${group("Other", rows(c.fields, (f) => `<li>${esc(f.label)}: ${esc(f.after)}<div class="faint">Was: ${esc(f.before)}</div></li>`))}
-      ${group("Cover letter", rows(c.letter, (p) => `<li><span class="pill ${p.change === "added" ? "good" : "plain"}">${p.change === "added" ? "New" : "Removed"}</span> ${esc(p.text)}</li>`))}
-    </div>
-  </details>`;
-  el.firstElementChild.ontoggle = (e) => (S.ui.changesOpen = e.target.open);
+  return counts.join(", ");
+}
+
+function changeGroups(c) {
+  const rows = (items, html) => items?.length ? items.map(html).join("") : "";
+  const group = (title, list) => (list ? `<div><strong>${esc(title)}</strong><ul class="fit-list">${list}</ul></div>` : "");
+  const bullet = (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}</li>`;
+  return `${group("Added", rows(c.added, bullet))}
+    ${group("Removed", rows(c.removed, bullet))}
+    ${group("Moved", rows(c.moved, bullet))}
+    ${group("Reworded", rows(c.reworded, (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}<div class="faint">Was: ${esc(b.before)}</div></li>`))}
+    ${group("Other", rows(c.fields, (f) => `<li>${esc(f.label)}: ${esc(f.after)}<div class="faint">Was: ${esc(f.before)}</div></li>`))}
+    ${group("Cover letter", rows(c.letter, (p) => `<li><span class="pill ${p.change === "added" ? "good" : "plain"}">${p.change === "added" ? "New" : "Removed"}</span> ${esc(p.text)}</li>`))}`;
 }
 
 ON_OUTSIDE_EDIT.blocked = () =>
@@ -1712,7 +1789,7 @@ async function showMaster(mode = "bullets") {
     <div class="page ${mode === "bullets" ? "m-page" : ""}" style="padding-bottom:20px">
       <div class="row" style="margin-bottom:14px">
         <h1>Master</h1>
-        <nav class="tabs"><a href="#/master" class="${mode === "bullets" ? "on" : ""}">Edit</a><a href="#/master/raw" class="${mode === "raw" ? "on" : ""}">Raw YAML</a><a href="#/master/gaps" class="${mode === "gaps" ? "on" : ""}">Gaps</a></nav>
+        <nav class="tabs"><a href="#/master" class="${mode === "bullets" ? "on" : ""}">Edit</a><a href="#/master/raw" class="${mode === "raw" ? "on" : ""}">Raw YAML</a><a href="#/master/gaps" class="${mode === "gaps" ? "on" : ""}">Gaps</a><a href="#/master/history" class="${mode === "history" ? "on" : ""}">History</a></nav>
         <span class="grow"></span><span class="muted" style="font-size:12px">${esc(S.init.example ? "examples/data/master.yaml" : "data/master.yaml")} · <span id="m-total"></span></span>
         <button class="small" data-mact="check" title="Rebuild every unsubmitted application into build/check/ and report what changed">Check applications</button>
       </div>
@@ -1735,6 +1812,7 @@ function renderMasterBody() {
   if (!body) return;
   $("#m-total").textContent = plural(owners().reduce((n, o) => n + (o.bullets || []).length, 0), "bullet");
   if (M.mode === "gaps") return renderGaps();
+  if (M.mode === "history") return renderMasterHistory();
   if (M.mode === "raw") {
     body.innerHTML = `<p class="muted" style="margin:0;font-size:13px">The whole file, comments included. Saving checks that it parses and builds before writing,
       and refuses to take away anything an unsubmitted application uses.</p>
@@ -2763,6 +2841,114 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
+// ---------- master history ----------
+
+// "2026-12-02 10:15:03" (the server's local time) -> "Dec 2, 2026, 10:15:03".
+function fmtStamp(s) {
+  const [d, t] = String(s).split(" ");
+  const [y, m, day] = d.split("-").map(Number);
+  const [hh, mm, ss] = (t || "").split(":").map(Number);
+  const when = new Date(y, m - 1, day, hh || 0, mm || 0, ss || 0);
+  return isNaN(when) ? String(s) : when.toLocaleString(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit", second: "2-digit" });
+}
+
+const CHANGE_LABEL = { added: ["Added", "good"], removed: ["Removed", "bad"], reworded: ["Reworded", "warn"],
+  moved: ["Moved", "plain"], edited: ["Edited", "plain"], order: ["Order", "plain"] };
+
+// Rows from changes.compare_master, then the YAML line diff behind a disclosure.
+function masterDiff(d) {
+  if (d.same) return `<p class="muted" style="margin:0">No difference.</p>`;
+  const rows = (d.rows || []).map((r) => {
+    const [label, tone] = CHANGE_LABEL[r.change] || [r.change, "plain"];
+    const fields = (r.fields || []).map((f) => `<div class="faint">${esc(f.label)}: ${esc(f.after)} <span class="muted">(was ${esc(f.before)})</span></div>`).join("");
+    const before = r.before != null ? `<div class="faint">${r.change === "moved" ? "From" : "Was"}: ${esc(r.before)}</div>` : "";
+    return `<li><span class="pill ${tone}">${esc(label)}</span> <span class="muted">${esc(r.where)}${r.text ? ":" : ""}</span> ${esc(r.text)}${before}${fields}</li>`;
+  }).join("");
+  const lines = (d.text?.lines || []).map((l) => `<span class="${l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : l.startsWith("@@") ? "hunk" : ""}">${esc(l)}</span>`).join("");
+  const note = d.rows == null ? `<p class="muted" style="margin:0">One side does not parse as YAML, so only the line diff is shown.</p>`
+    : !d.rows.length ? `<p class="muted" style="margin:0">Only comments or layout differ.</p>` : "";
+  return `${note}${rows ? `<ul class="fit-list diff-rows">${rows}</ul>` : ""}
+    ${lines ? `<details class="diff-text" ${d.rows == null ? "open" : ""}><summary>YAML lines</summary><pre class="diff-lines">${lines}${d.text.more ? `<span class="hunk">… ${d.text.more} more lines</span>` : ""}</pre></details>` : ""}`;
+}
+
+async function renderMasterHistory() {
+  const body = $("#mbody");
+  body.innerHTML = `<p class="muted">Loading…</p>`;
+  const { versions } = await api("GET", "/api/master/history");
+  if (M.mode !== "history" || $("#mbody") !== body) return;
+  const intro = `<p class="muted" style="margin:0;font-size:13px">Each save of the master keeps the version it replaced (the latest 50).
+    Open one to see what the save after it changed, or compare it with the master now. Restoring one is a save like any other:
+    it refuses to take away what an unsubmitted application uses, and the master it replaces is kept here too.</p>`;
+  if (!versions.length) {
+    body.innerHTML = `${intro}<section class="card"><div class="empty">No kept versions yet. Save the master once and the version before it shows here.</div></section>`;
+    return;
+  }
+  const rows = versions.map((v) => {
+    const what = !v.parses ? `<span class="pill warn">Does not parse</span>` : v.same ? "Saved again unchanged"
+      : v.changes === 0 ? "Comments or layout changed" : `${plural(v.changes, "change")} in the save after it`;
+    return `<li data-hist="${esc(v.name)}">
+      <div class="row">
+        <div class="grow"><strong>Before the save on ${esc(fmtStamp(v.saved))}</strong>
+          <div class="muted" style="font-size:12px">${what} · ${(v.size / 1024).toFixed(1)} KB${v.is_current ? ` · <span class="pill good">Same as now</span>` : ""}</div></div>
+        <button class="small" data-hact="open" aria-expanded="false">Show changes</button>
+        <button class="small" data-hact="restore" ${v.is_current || !v.parses ? "disabled" : ""} title="${v.is_current ? "The master already matches this version" : "Make this version the master again"}">Restore</button>
+      </div>
+      <div class="hist-diff stack" hidden></div>
+    </li>`;
+  }).join("");
+  body.innerHTML = `${intro}<section class="card"><ul class="snap-list hist-list">${rows}</ul></section>`;
+}
+
+async function showVersionDiff(li, against) {
+  const box = $(".hist-diff", li);
+  box.hidden = false;
+  $("[data-hact=open]", li).textContent = "Hide changes";
+  $("[data-hact=open]", li).setAttribute("aria-expanded", "true");
+  box.innerHTML = `<p class="muted" style="margin:0">Loading…</p>`;
+  try {
+    const d = await api("GET", `/api/master/history/${enc(li.dataset.hist)}?against=${against}`);
+    box.innerHTML = `<div class="row"><span class="seg" role="group" aria-label="Compare with">
+        <button data-hact="next" aria-pressed="${against === "next"}" title="What the save after this version changed">What the next save changed</button>
+        <button data-hact="current" aria-pressed="${against === "current"}" title="What restoring this version would change in the master now">Restoring it would change</button>
+      </span></div>${masterDiff(d)}`;
+  } catch (e) {
+    box.innerHTML = `<span class="pill bad">${esc(e.message)}</span>`;
+  }
+}
+
+async function restoreVersion(name, saved) {
+  if (!await confirmDlg({ title: "Restore this master version?", body: `The master goes back to how it was before the save on ${saved}. The master now is kept in the history, so you can switch back.`, ok: "Restore" })) return;
+  try {
+    const r = await api("POST", `/api/master/history/${enc(name)}/restore`);
+    S.versions = { ...S.versions, ...r.versions };
+    S.master = null;
+    await loadMaster();
+    renderMasterBody();
+    toast("Restored that version of the master. The one it replaced is at the top of the history.", false, 7000);
+    runImpact();
+  } catch (e) {
+    toast(esc(e.message), true, 10000);
+  }
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-hact]");
+  const li = b?.closest("[data-hist]");
+  if (!li) return;
+  const act = b.dataset.hact;
+  if (act === "open") {
+    const box = $(".hist-diff", li);
+    if (!box.hidden) {
+      box.hidden = true;
+      b.textContent = "Show changes";
+      return b.setAttribute("aria-expanded", "false");
+    }
+    return showVersionDiff(li, "next");
+  }
+  if (act === "next" || act === "current") return showVersionDiff(li, act);
+  if (act === "restore") restoreVersion(li.dataset.hist, $("strong", li).textContent.replace(/^Before the save on /, ""));
+});
+
 // ---------- snapshots ----------
 
 async function showSnapshots() {
@@ -2772,13 +2958,14 @@ async function showSnapshots() {
     <li>
       <div class="grow"><div class="mono">${esc(s.name)}</div>
         <div class="muted" style="font-size:12px">${plural(s.files, "file")} · ${(s.size / 1024).toFixed(0)} KB · ${ago(s.created)}</div></div>
-      <button data-restore="${esc(s.name)}">Restore</button>
+      <a class="btn" href="#/snapshots/${enc(s.name)}" title="See what restoring it would change, then restore all of it, the master or one application">Review and restore</a>
     </li>`).join("");
   view(`<div class="page stack">
     <section class="card">
       <div class="hd"><h1>Snapshots</h1></div>
       <div class="bd stack">
         <p class="muted" style="margin:0">A snapshot zips <code>master.yaml</code>, every application folder (without PDFs), the templates${S.init.example ? "" : ", <code>Local/</code> and <code>CLAUDE.local.md</code>"} into <code>snapshots/</code>. Take one before a big change.
+        Review a snapshot to see what restoring it would change, then restore all of it, only the master, or one application.
         Restoring writes those files back over the current ones. It takes a new snapshot first, and files created after the snapshot are left alone.
         Tracking history stays as it is now, because it records what really happened; a snapshot's copy comes back only for an application that has none, such as a deleted one.
         Separately, every save of <code>master.yaml</code> keeps the previous version in <code>snapshots/master-history/</code>.</p>
@@ -2788,7 +2975,6 @@ async function showSnapshots() {
     <section class="card">${snapshots.length ? `<ul class="snap-list">${rows}</ul>` : `<div class="empty">No snapshots yet.</div>`}</section>
   </div>`);
   $("#snap-create").onclick = () => takeSnapshot($("#snap-label").value);
-  document.querySelectorAll("[data-restore]").forEach((b) => (b.onclick = () => restoreSnapshot(b.dataset.restore)));
 }
 
 async function takeSnapshot(label = "") {
@@ -2802,18 +2988,88 @@ async function takeSnapshot(label = "") {
   }
 }
 
-async function restoreSnapshot(name) {
-  if (!await confirmDlg({ title: `Restore ${name}?`, body: "This writes the snapshot's files over your current master.yaml, applications and templates. Tracking history stays as it is now, unless an application has none (a deleted one coming back). A snapshot of the current state is taken first.", ok: "Restore", danger: true })) return;
+const FILE_CHANGE = { added: ["New", "good"], changed: ["Changed", "warn"], kept: ["Kept as now", "plain"] };
+
+// One snapshot: what restoring it would change, part by part, with a restore button for each.
+async function showSnapshot(name) {
+  S.app = null;
+  view(`<div class="page"><p class="muted">Comparing the snapshot with your files…</p></div>`);
+  const p = await api("GET", `/api/snapshots/${enc(name)}`);
+  if (decodeURIComponent(location.hash) !== `#/snapshots/${name}`) return;  // left while it loaded
+  const fileList = (files) => {
+    const shown = files.filter((f) => f.change !== "same");
+    return shown.length ? `<ul class="fit-list file-list">${shown.map((f) => `<li><span class="pill ${FILE_CHANGE[f.change][1]}">${FILE_CHANGE[f.change][0]}</span> <code>${esc(f.path)}</code></li>`).join("")}</ul>` : "";
+  };
+  const m = p.master;
+  const masterBody = !m ? `<p class="muted" style="margin:0">This snapshot has no master.yaml.</p>`
+    : m.same ? `<p class="muted" style="margin:0">Same as the master now.</p>`
+    : `${masterDiff(m)}${m.problem ? `<p class="fit-note"><span class="pill bad">Cannot restore on its own</span> ${esc(m.problem)}</p>` : ""}`;
+  const changedApps = p.apps.filter((a) => a.changed);
+  const sameApps = p.apps.length - changedApps.length;
+  const appCard = (a) => {
+    const label = [a.studio, a.role].filter(Boolean).join(", ") || a.name;
+    const pills = [!a.exists ? `<span class="pill good">Deleted since, comes back</span>` : "",
+      a.submitted ? `<span class="pill warn">Submitted now</span>` : ""].join(" ");
+    const changes = a.changes ? `<details class="changes"><summary><strong>On the page</strong> <span class="muted">${esc(changeCounts(a.changes))}</span></summary><div class="stack">${changeGroups(a.changes)}</div></details>` : "";
+    return `<li data-snap-app="${esc(a.name)}">
+      <div class="row"><div class="grow"><strong>${esc(label)}</strong> <span class="muted mono" style="font-size:12px">${esc(a.name)}</span> ${pills}</div>
+        <button class="small" data-snap-act="app" ${a.submitted ? "disabled" : ""} title="${a.submitted ? "Unsubmit it first" : "Restore this application's folder only"}">Restore this application</button></div>
+      <div class="stack" style="margin-top:8px">${changes}${fileList(a.files)}
+        ${a.problem ? `<p class="fit-note"><span class="pill ${a.submitted ? "warn" : "bad"}">${a.submitted ? "Submitted" : "Check first"}</span> ${esc(a.problem)}</p>` : ""}</div>
+    </li>`;
+  };
+  const otherChanged = p.other.filter((f) => f.change !== "same");
+  const parts = [m && !m.same ? "the master" : "", changedApps.length ? plural(changedApps.length, "application") : "",
+    otherChanged.length ? plural(otherChanged.length, "other file") : ""].filter(Boolean);
+  view(`<div class="page stack snap-review" data-snap="${esc(name)}">
+    <section class="card">
+      <div class="hd"><a href="#/snapshots" class="btn ghost">← Snapshots</a><h1 class="mono" style="font-size:16px">${esc(name)}</h1></div>
+      <div class="bd stack">
+        <p style="margin:0">${parts.length ? `Restoring everything would change ${esc(parts.join(", "))}.` : "Your files match this snapshot. Restoring it would change nothing."}
+          <span class="muted">Files created since the snapshot stay, tracking history stays as it is now, and a snapshot of the current state is taken first.</span></p>
+        <div class="row"><button class="danger" data-snap-act="all" ${parts.length ? "" : "disabled"}>Restore everything</button></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="hd"><h2>Master</h2><span class="grow"></span>
+        ${m && !m.same ? `<button class="small" data-snap-act="master" ${m.problem ? "disabled" : ""} title="Restore master.yaml only, as a master save">Restore only the master</button>` : ""}</div>
+      <div class="bd stack">${masterBody}</div>
+    </section>
+    <section class="card">
+      <div class="hd"><h2>Applications</h2><span class="muted">${sameApps && changedApps.length ? `${plural(sameApps, "other application")} ${sameApps === 1 ? "matches" : "match"} the snapshot` : ""}</span></div>
+      ${changedApps.length ? `<ul class="snap-list snap-apps">${changedApps.map(appCard).join("")}</ul>`
+        : `<div class="empty">${p.apps.length ? `Every application in the snapshot matches your files.` : "The snapshot has no applications."}</div>`}
+    </section>
+    ${otherChanged.length ? `<section class="card"><div class="hd"><h2>Other files</h2><span class="muted">templates, notes and settings, restored only with everything</span></div><div class="bd">${fileList(p.other)}</div></section>` : ""}
+  </div>`);
+}
+
+async function restoreSnapshot(name, only, app) {
+  const what = only === "master" ? "only the master" : only === "app" ? `only ${app}` : "everything";
+  const body = only === "master" ? "master.yaml goes back to the snapshot's copy. It is saved like any master edit, so the current one is kept in the master history too."
+    : only === "app" ? `The files in applications/${app} go back to the snapshot's copies. Tracking history stays as it is now. Other applications and the master are left alone.`
+    : "This writes the snapshot's files over your current master.yaml, applications and templates. Tracking history stays as it is now, unless an application has none (a deleted one coming back).";
+  if (!await confirmDlg({ title: `Restore ${what}?`, body: `${body} A snapshot of the current state is taken first.`, ok: "Restore", danger: !only })) return;
   try {
-    const r = await api("POST", `/api/snapshots/${enc(name)}/restore`);
+    const r = await api("POST", `/api/snapshots/${enc(name)}/restore`, only ? { only, app } : {});
     S.app = null;
+    S.master = null;
+    S.versions = { ...S.versions, ...r.versions };
     const kept = r.kept_tracking ? ` Kept the current tracking history for ${plural(r.kept_tracking, "application")}.` : "";
-    toast(`Restored ${plural(r.restored, "file")}.${kept} Previous state saved as ${esc(r.backup)}.`, false, 7000);
-    showSnapshots();
+    toast(`Restored ${plural(r.restored, "file")}.${kept} Previous state saved as ${esc(r.backup)}.`, false, 8000);
+    showSnapshot(name);
   } catch (e) {
-    toast(esc(e.message), true);
+    toast(esc(e.message), true, 10000);
   }
 }
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-snap-act]");
+  const page = b?.closest("[data-snap]");
+  if (!page) return;
+  const act = b.dataset.snapAct;
+  restoreSnapshot(page.dataset.snap, act === "all" ? null : act, b.closest("[data-snap-app]")?.dataset.snapApp);
+});
 
 // ---------- outside edits ----------
 

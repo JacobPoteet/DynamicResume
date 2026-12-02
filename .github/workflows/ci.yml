@@ -34,6 +34,7 @@ jobs:
         # The runner ships with Node; this only parses the file.
         run: |
           node --version
+          node --check studio/static/undo.js
           node --check studio/static/app.js
           node --check studio/static/tracker.js
           node --check studio/static/export.js
