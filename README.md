@@ -31,7 +31,7 @@ Improving a bullet in the master improves it everywhere, and every application s
 
 ![The Listing tab: Claude's notes, the gaps the master cannot back up, and the editable requirement list](docs/listing.png)
 
-**A live editor.** Tick bullets on and off, drag them into order, double-click to reword one for this application only, switch templates, and edit the cover letter, with the PDF preview rebuilding as you go. A fill meter shows how full the page is and how many lines are free.
+**A live editor.** Tick bullets on and off, drag them into order, double-click to reword one for this application only, switch templates, and edit the cover letter, with the PDF preview rebuilding as you go. A fill meter shows how full the page is and how many lines are free. Every change saves at once, and Undo and Redo (Ctrl+Z, Ctrl+Shift+Z) step back through your selection and wording changes, a Fit to page or a reload after an outside edit included.
 
 **One page, enforced.** Every build reports the page count and how full the last page is. When a resume runs over, it says about how many lines to cut. The template measures every bullet, so the editor shows each one's line count and flags bullets whose last line is nearly empty, where trimming a few words saves a whole line. It also warns when a role line or the headline wraps. The fix is always to cut or reword, never to shrink the font.
 

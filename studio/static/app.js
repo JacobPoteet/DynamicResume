@@ -241,6 +241,10 @@ async function loadApp(name) {
   S.usage = m.usage;
   S.app = app;
   normalizeTailor(app.tailor);
+  // Coming back to the same application keeps its undo steps. A reload after an outside edit
+  // (a draft, a text editor) becomes one more step, so Undo can take it back.
+  if (UNDO.owner === name && !app.submitted) UNDO.record(tailorState());
+  else UNDO.reset(app.submitted ? null : tailorState(), name);
   S.previews = {};
   S.versions = v;
   S.conflict = S.keep = null;
@@ -263,6 +267,9 @@ async function showEditor(name, tab) {
       <span class="row">${["resume", "letter"].filter((k) => sub[k]).map((k) => `<a class="pill" href="${sentUrl(sub[k])}" target="_blank" title="The PDF as sent">${k === "resume" ? "Resume" : "Letter"} as sent</a>`).join("")}</span>
       <button id="export" title="Word and plain text copies, and the text an ATS reads from the PDFs">Export</button>
       <button id="unsubmit" title="Make this application editable again">Unsubmit</button>` : `
+      <span class="seg" role="group" aria-label="Undo and redo">
+        <button id="undo" data-undo="undo" aria-keyshortcuts="Control+Z">Undo</button><button id="redo" data-undo="redo" aria-keyshortcuts="Control+Shift+Z Control+Y">Redo</button>
+      </span>
       <label class="row muted" style="font-size:13px"><span class="tpl-word">Template</span>
         <select id="tpl" aria-label="Resume template">${S.init.templates.map((x) => `<option ${x === tpl ? "selected" : ""}>${esc(x)}</option>`).join("")}</select>
       </label>
@@ -294,6 +301,7 @@ async function showEditor(name, tab) {
   const kind = TABS[tab].preview;
   if (sub) return showSent(kind);
   renderPdfState();
+  renderUndo();
   $("#tpl").onchange = (e) => {
     t.template = e.target.value;
     if (S.tab === "resume") renderResumeLeft();  // the Games section comes and goes with the template
@@ -403,7 +411,9 @@ let saveSeq = 0;
 let savePending = false;
 let savesInFlight = 0;
 
-function queueSave(delay = 300) {
+// `typing` names a text field, so its keystrokes make one undo step.
+function queueSave(delay = 300, typing = null) {
+  if (S.app && UNDO.owner === S.app.name && UNDO.record(tailorState(), typing)) renderUndo();
   savePending = true;
   status("Unsaved changes", "dirty");
   clearTimeout(saveTimer);
@@ -448,6 +458,65 @@ async function saveNow() {
 window.addEventListener("beforeunload", (e) => {
   commitStudio();
   if (savePending) { saveNow(); e.preventDefault(); }
+});
+
+// ----- undo and redo (studio/static/undo.js keeps the steps) -----
+
+const UNDO = new EditHistory();
+const tailorState = () => JSON.stringify(cleanTailor(S.app.tailor));
+
+function renderUndo() {
+  const pairs = [["#undo", UNDO.past.at(-1), "Undo", "Ctrl+Z"], ["#redo", UNDO.future.at(-1), "Redo", "Ctrl+Shift+Z"]];
+  for (const [sel, target, word, keys] of pairs) {
+    const b = $(sel);
+    if (!b) continue;
+    b.disabled = target == null;
+    b.title = target == null ? `Nothing to ${word.toLowerCase()}`
+      : `${word}: ${describeStep(word === "Undo" ? target : UNDO.current, word === "Undo" ? UNDO.current : target)} (${keys})`;
+  }
+}
+
+// Both name the step itself, in the direction it was made: undoing "1 bullet removed" puts it back.
+const describeStep = (from, to) => describeTailorChange(JSON.parse(from), JSON.parse(to));
+
+function stepTailor(dir) {
+  if (!S.app || S.app.submitted || UNDO.owner !== S.app.name) return;
+  if (S.conflict) return toast(CHOOSE_FIRST, true);
+  commitStudio();  // a studio name typed but not yet left counts as the latest step
+  const before = UNDO.current;
+  const state = dir === "undo" ? UNDO.undo() : UNDO.redo();
+  if (state == null) return toast(`Nothing to ${dir}.`);
+  S.app.tailor = normalizeTailor(JSON.parse(state));
+  UNDO.current = tailorState();  // the same state as the page will save it, so the save is not a new step
+  S.ui.editing = null;
+  delete S.previews.letter;  // the greeting, closing or paper may have changed
+  const t = S.app.tailor;
+  if ($("#tpl")) $("#tpl").value = t.template || S.init.default_template;
+  if ($("#paper")) $("#paper").value = t.paper || S.master.basics?.paper || S.init.default_paper;
+  renderTitle();
+  rerenderLeft();
+  renderUndo();
+  queueSave(0);
+  toast(dir === "undo" ? `Undid: ${esc(describeStep(state, before))}` : `Redid: ${esc(describeStep(before, state))}`);
+}
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-undo]");
+  if (b) stepTailor(b.dataset.undo);
+});
+
+// Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) step through tailor edits. Inside a text box they stay
+// the browser's own text undo.
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || !S.app || !$("#undo")) return;
+  const k = e.key.toLowerCase();
+  const dir = k === "z" ? (e.shiftKey ? "redo" : "undo") : k === "y" && !e.shiftKey ? "redo" : null;
+  if (!dir || document.querySelector("dialog[open]")) return;
+  const el = document.activeElement;
+  if (el?.isContentEditable || el?.tagName === "TEXTAREA" || el?.tagName === "SELECT" ||
+      (el?.tagName === "INPUT" && !["checkbox", "radio", "button"].includes(el.type))) return;
+  e.preventDefault();
+  stepTailor(dir);
 });
 
 // ----- outside edits: the server will not save over a file that changed on disk -----
@@ -978,7 +1047,7 @@ document.addEventListener("input", (e) => {
   } else {
     return;
   }
-  queueSave(600);
+  queueSave(600, `field:${el.dataset.field}`);
 });
 
 // The studio name is saved when the field is left, not on each keystroke. Saving a new name
@@ -1588,6 +1657,7 @@ async function runFit(btn) {
     if (S.app?.name !== name) return;
     S.versions = { ...S.versions, ...r.versions };
     S.app.tailor = normalizeTailor(r.tailor);
+    if (UNDO.owner === name && UNDO.record(tailorState())) renderUndo();  // the fit saved already; Undo takes it back
     S.app.pdfs = r.pdfs;
     S.app.changes = r.changes;
     S.previews.resume = r.preview;
