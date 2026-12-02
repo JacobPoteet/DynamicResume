@@ -257,6 +257,7 @@ button[aria-pressed=true] { background: var(--accent-soft); border-color: var(--
 .send-name { font-weight: 500; }
 .send-name .faint { font-weight: 400; font-size: 12px; }
 .send-copied { color: var(--good); font-size: 12px; }
+.ats-text { width: 100%; font: 12px/1.45 ui-monospace, Consolas, monospace; resize: vertical; white-space: pre-wrap; }
 
 .prep-dlg { width: min(680px, calc(100vw - 32px)); }
 .prep-dlg .pp-body { max-height: 60vh; overflow-y: auto; }
