@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>DynamicResume</title>
-<meta name="description" content="Keep your whole career in one YAML file and build a tailored one-page resume and cover letter for every job, with a local editor, Claude drafts, Typst layout, application tracking and interview prep.">
+<meta name="description" content="Keep your whole career in one YAML file and build a tailored one-page resume and cover letter for every job, with a local editor, Claude drafts, Typst layout, DOCX export, application tracking and interview prep.">
 <meta name="theme-color" content="#15191b">
 <meta property="og:title" content="DynamicResume">
 <meta property="og:description" content="One master file of career data. A tailored, ATS-friendly one-page resume and cover letter for every job.">
@@ -42,7 +42,7 @@
 <section class="hero" id="top">
   <div class="wrap">
     <div class="hero-copy">
-      <a class="release" href="https://github.com/JacobPoteet/DynamicResume/releases/latest">v1.1.0: fit to page, a send flow and interview prep</a>
+      <a class="release" href="https://github.com/JacobPoteet/DynamicResume/releases/latest">v1.2.0: undo, version history and DOCX export</a>
       <h1>Write your career once.<br>Fit it to every job on one page.</h1>
       <p class="lede">DynamicResume keeps every role, bullet and skill in one master file. For each listing it picks the bullets that match, lays them out with Typst, and tells you exactly how full the page is. It runs on your machine, and your data never leaves it.</p>
       <div class="ctas">
@@ -97,9 +97,9 @@
       <div class="feat-copy">
         <h3>Edit against the listing, with a live page</h3>
         <p>Every requirement is a chip that turns green when a selected bullet backs it up. Tick bullets on and off, drag them into order, or reword one for this job only. The preview rebuilds as you go.</p>
-        <p>The fill meter shows how much room is left, and a bullet whose last line holds a word or two gets flagged. Over a page? Fit to page swaps in short wordings, then cuts the bullets the listing needs least, and gives back whatever it didn't need. Nothing ever shrinks the font.</p>
+        <p>The fill meter shows how much room is left, and a bullet whose last line holds a word or two gets flagged. Over a page? Fit to page swaps in short wordings, then cuts the bullets the listing needs least, and gives back whatever it didn't need. One Undo takes it all back. Nothing ever shrinks the font.</p>
       </div>
-      <figure class="shot"><img src="img/resume.webp" width="2880" height="1800" loading="lazy" alt="The Resume tab: nine of ten listing requirements covered, bullets with tags and line counts, a Fit to page button, and a live one-page preview that is 76 percent full."></figure>
+      <figure class="shot"><img src="img/resume.webp" width="2880" height="1800" loading="lazy" alt="The Resume tab: nine of ten listing requirements covered, bullets with tags and line counts, Undo, Redo and Export in the editor bar, a Fit to page button, and a live one-page preview that is 76 percent full."></figure>
     </article>
 
     <article class="feat">
@@ -117,10 +117,10 @@
     <dl class="more">
       <div><dt>Impact check</dt><dd>Every master save rebuilds each application in the background and tells you which ones changed length or went past one page.</dd></div>
       <div><dt>The whole master in a form</dt><dd>Edit every role, bullet, short wording and variant without touching YAML, with an outline, search, tag filters and em dash warnings as you type.</dd></div>
-      <div><dt>ATS-friendly output</dt><dd>One column of real text and standard headings, with the company repeated on every role so autofill never reads a team name as your employer.</dd></div>
-      <div><dt>Matching cover letters</dt><dd>Laid out with the resume's header and margins, drawing on your studio notes, and linted for filler such as "leverage" and "spearhead".</dd></div>
+      <div><dt>ATS-friendly output</dt><dd>One column of real text with the company on every role. Export adds plain text and DOCX, and shows what an ATS reads from each PDF.</dd></div>
+      <div><dt>Matching cover letters</dt><dd>Laid out with the resume's header and margins, drawing on your studio notes and a library of your best paragraphs, and linted for filler.</dd></div>
       <div><dt>Follow-ups and calendars</dt><dd>Set a reminder on any open application, and download any scheduled interview as a calendar file. Timeline and Stats show reply rates and days to a first reply.</dd></div>
-      <div><dt>Nothing gets lost</dt><dd>Comments in your YAML survive every save, each master save keeps the previous version, and snapshots zip everything before a redraft or delete.</dd></div>
+      <div><dt>Nothing gets lost</dt><dd>Undo any resume edit. The master's History tab diffs and restores old versions, and you can review a snapshot before you restore it.</dd></div>
     </dl>
   </div>
 </section>
@@ -129,7 +129,7 @@
 <section class="hood" id="hood">
   <div class="wrap">
     <h2 class="sec">Under the hood</h2>
-    <p class="sec-lede">About 9,000 lines of Python, Typst and plain JavaScript. No framework, no bundler, no database: YAML files you can read and edit, a standard-library server, and a template that measures its own layout.</p>
+    <p class="sec-lede">About 10,500 lines of Python, Typst and plain JavaScript. No framework, no bundler, no database: YAML files you can read and edit, a standard-library server, and a template that measures its own layout.</p>
 
     <figure class="pipe" aria-labelledby="pipe-cap">
       <svg viewBox="0 0 960 300" role="img" aria-labelledby="pipe-title pipe-desc">
@@ -209,7 +209,7 @@ Demo build (Windows)   one page, ATS text, fresh PDFs</code></pre>
 
       <article class="note">
         <h3>Tested the way an ATS reads</h3>
-        <p>Applicant tracking systems read text, not layout. The Windows CI job builds the demo with real Typst, then reads the PDFs back with pypdf to check headings, section order, contact details, the company on every role, and that the committed PDFs match a fresh build.</p>
+        <p>Applicant tracking systems read text, not layout. The Windows CI job builds the demo with real Typst, then reads the PDFs back with pypdf to check headings, section order, contact details, the company on every role, and that the committed PDFs match a fresh build. The Export dialog shows you the same text.</p>
 <pre><code><span class="c"># tests/test_ats.py</span>
 <span class="k">def</span> pdf_text(path):
     <span class="k">from</span> pypdf <span class="k">import</span> PdfReader
