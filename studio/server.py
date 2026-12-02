@@ -480,10 +480,18 @@ def create_snapshot(s, body, q):
         return s.ws.create_snapshot(body.get("label", ""))
 
 
+@route("GET", "/api/snapshots/([^/]+)")
+def snapshot_preview(s, body, q, name):
+    with LOCK:  # after any save already on its way, so the preview compares with what is on disk
+        return s.ws.snapshot_preview(name)
+
+
+# Everything, or with "only": "master" just master.yaml, or "only": "app" with "app" one application.
 @route("POST", "/api/snapshots/([^/]+)/restore")
 def restore_snapshot(s, body, q, name):
     with LOCK:
-        return s.ws.restore_snapshot(name)
+        r = s.ws.restore_snapshot(name, body.get("only") or None, body.get("app"))
+    return {**r, "versions": s.versions()}
 
 
 # ---------- HTTP ----------

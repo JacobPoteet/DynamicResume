@@ -170,6 +170,11 @@ def merge(old, new):
     return new
 
 
+def _lf(data):
+    """Bytes from a snapshot as text with the newlines master_text() reads (a Windows checkout may have CRLF)."""
+    return data.decode("utf-8").replace("\r\n", "\n")
+
+
 def plain(node):
     return json.loads(json.dumps(node, default=str))
 
@@ -321,12 +326,7 @@ class Workspace:
         self._write_master(rt_dump(merge(doc, data)))
 
     def save_master_text(self, text):
-        rt_load(text)
-        try:
-            data = yaml.safe_load(text) or {}
-        except yaml.YAMLError as e:
-            raise BuildError(f"YAML error: {e}")
-        self.check_master(data)
+        self._check_master_text(text)
         self._write_master(text)
 
     def _write_master(self, text):
@@ -1048,24 +1048,158 @@ class Workspace:
             raise BuildError(f"snapshot entry outside the repo: {member}")
         return dest
 
-    def restore_snapshot(self, name):
+    def _snapshot_zip(self, name):
+        if not SNAP_NAME.match(name or "") or not (self.snap_dir / name).exists():
+            raise BuildError(f"no snapshot named {name}")
+        return zipfile.ZipFile(self.snap_dir / name)
+
+    def _snapshot_app(self, member):
+        """The application folder a snapshot entry belongs to, or None."""
+        prefix = self._member(self.apps_dir) + "/"
+        if not member.startswith(prefix):
+            return None
+        rest = member[len(prefix):]
+        return rest.split("/", 1)[0] if "/" in rest else None
+
+    def _kept_tracking(self, dest):
+        """An application's tracking.yaml is never rolled back: it records what really happened."""
+        return dest.name == tracking.FILE and dest.parent.parent == self.apps_dir.resolve() and dest.exists()
+
+    @staticmethod
+    def _file_change(dest, data):
+        if not dest.exists():
+            return "added"
+        return "same" if dest.read_bytes() == data else "changed"
+
+    def snapshot_preview(self, name):
+        """What restoring a snapshot would change, by part: the master (a diff, and whether the
+        save checks would refuse it), each application (its files, what its resume and letter
+        would change, and why it cannot be restored on its own), and everything else."""
+        with self._snapshot_zip(name) as z:
+            entries = {m: z.read(m) for m in z.namelist()}
+        targets = {m: self._snapshot_dest(m) for m in entries}
+        master_member = self._member(self.master_path)
+        try:
+            master_now = self.master()
+        except (BuildError, yaml.YAMLError):
+            master_now = None
+
+        def files(members):
+            out = []
+            for m in members:
+                dest = targets[m]
+                change = "kept" if self._kept_tracking(dest) else self._file_change(dest, entries[m])
+                out.append({"path": m, "change": change})
+            return out
+
+        master = None
+        if master_member in entries:
+            text = _lf(entries[master_member])
+            now = self.master_text() if self.master_path.exists() else ""
+            master = {"same": text == now, "text": text_diff(now, text), "rows": None, "problem": None}
+            snap = self._parse(text)
+            if snap is not None and master_now is not None:
+                master["rows"] = compare_master(master_now, snap)
+            if not master["same"]:
+                try:
+                    self._check_master_text(text)
+                except BuildError as e:
+                    problem = str(e).removeprefix("Not saved: ")
+                    master["problem"] = problem[:1].upper() + problem[1:]
+
+        apps, other = {}, []
+        for m in entries:
+            if m == master_member:
+                continue
+            app = self._snapshot_app(m)
+            if app:
+                apps.setdefault(app, []).append(m)
+            else:
+                other.append(m)
+        rows = []
+        for app, members in sorted(apps.items()):
+            listed = files(members)
+            row = {"name": app, "files": listed, "exists": (self.apps_dir / app).is_dir(),
+                   "changed": any(f["change"] in ("added", "changed") for f in listed),
+                   "submitted": bool((self.apps_dir / app).is_dir() and build.submission(self.apps_dir / app)),
+                   "studio": "", "role": "", "changes": None, "problem": None}
+            prefix = self._member(self.apps_dir / app) + "/"
+            snap_tailor = self._parse(entries.get(prefix + "tailor.yaml", b"").decode("utf-8")) or {}
+            target = snap_tailor.get("target") or {}
+            row["studio"], row["role"] = str(target.get("studio") or ""), str(target.get("role") or "")
+            if row["submitted"]:
+                row["problem"] = "This application is submitted now. Unsubmit it first, or restore everything."
+            elif snap_tailor and master_now is not None and row["changed"]:
+                current = self.apps_dir / app
+                now_tailor = (self._read_yaml(current / "tailor.yaml") or {}) if row["exists"] else {}
+                now_letter = (self._read_text(current / "cover-letter.md") or "") if row["exists"] else ""
+                snap_letter = entries.get(prefix + "cover-letter.md", b"").decode("utf-8")
+                try:
+                    row["changes"] = compare(master_now, now_tailor, snap_tailor, now_letter, snap_letter) or None
+                except (BuildError, AttributeError, TypeError, KeyError):
+                    row["changes"] = None
+                try:
+                    with build.collect_warnings():
+                        build.resume_data(master_now, snap_tailor)
+                except BuildError as e:
+                    row["problem"] = f"It would not build with the master as it is now: {e}"
+            rows.append(row)
+        return {"name": name, "master": master, "apps": rows, "other": files(sorted(other))}
+
+    def _check_master_text(self, text):
+        """The checks a master save runs, without writing: parses, builds, takes nothing away."""
+        rt_load(text)
+        try:
+            data = yaml.safe_load(text) or {}
+        except yaml.YAMLError as e:
+            raise BuildError(f"YAML error: {e}")
+        self.check_master(data)
+
+    def restore_snapshot(self, name, only=None, app=None):
         """Write the snapshot's files back over the current ones. Takes a snapshot first.
         Files created after the snapshot are left alone. So is an application's tracking.yaml:
         it records what really happened, so rolling back edits does not undo it. The snapshot's
-        copy is written only when there is none (a deleted application coming back)."""
-        if not SNAP_NAME.match(name or "") or not (self.snap_dir / name).exists():
-            raise BuildError(f"no snapshot named {name}")
-        n = kept = 0
-        apps = self.apps_dir.resolve()
-        with zipfile.ZipFile(self.snap_dir / name) as z:
+        copy is written only when there is none (a deleted application coming back).
+
+        only="master" restores just master.yaml, as a master save (checked, history kept).
+        only="app" restores one application folder, which must not be submitted now."""
+        if only not in (None, "master", "app"):
+            raise BuildError(f"cannot restore only {only!r}")
+        with self._snapshot_zip(name) as z:
+            members = z.namelist()
+            if only == "master":
+                return self._restore_master_from(z, members)
+            if only == "app":
+                if not APP_NAME.match(app or ""):
+                    raise BuildError(f"bad application name: {app!r}")
+                members = [m for m in members if self._snapshot_app(m) == app]
+                if not members:
+                    raise BuildError(f"the snapshot has no application named {app}")
+                current = self.apps_dir / app
+                sub = current.is_dir() and build.submission(current)
+                if sub:
+                    raise BuildError(f"{app} was submitted on {sub.get('date')}. Unsubmit it before restoring it on its own.")
             # Check every entry before writing any, so a bad one cannot leave a half-restored folder.
-            targets = [(member, self._snapshot_dest(member)) for member in z.namelist()]
-            backup = self.create_snapshot("before-restore")
+            targets = [(member, self._snapshot_dest(member)) for member in members]
+            backup = self.create_snapshot("before-restore" + (f"-{app}" if only == "app" else ""))
+            n = kept = 0
             for member, dest in targets:
-                if dest.name == tracking.FILE and dest.parent.parent == apps and dest.exists():
+                if self._kept_tracking(dest):
                     kept += 1
                     continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(z.read(member))
                 n += 1
         return {"restored": n, "kept_tracking": kept, "backup": backup["name"]}
+
+    def _restore_master_from(self, z, members):
+        member = self._member(self.master_path)
+        if member not in members:
+            raise BuildError("the snapshot has no master.yaml")
+        text = _lf(z.read(member))
+        if self.master_path.exists() and text == self.master_text():
+            raise BuildError("the snapshot's master.yaml is the same as the master now")
+        self._check_master_text(text)
+        backup = self.create_snapshot("before-restore-master")
+        self._write_master(text)
+        return {"restored": 1, "kept_tracking": 0, "backup": backup["name"]}

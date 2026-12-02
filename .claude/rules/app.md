@@ -16,6 +16,8 @@ Ids of new items come from the first name or text entered. An id can change only
 
 The History tab (`#/master/history`, `renderMasterHistory`) lists the versions in `snapshots/master-history/`, newest first. Each file is the master as it was until the save its name dates, so its diff defaults to what that next save changed, with a switch to what restoring it would change now. `changes.compare_master` names bullets added, removed, reworded, moved or edited and section, contact and order changes; a line diff of the YAML sits under it for comments and layout. Restore (`POST /api/master/history/<name>/restore`) goes through `save_master_text`, so it gets the same checks as any save and keeps the master it replaces.
 
+On Snapshots, Review and restore opens `#/snapshots/<name>` (`showSnapshot`), built from `Workspace.snapshot_preview`: the master's diff against the snapshot and whether the save checks would refuse it, each application whose files differ (new or changed files, what its resume and letter would change, and a warning when its tailor would not build with the master now), and other files. From there you restore everything, only the master, or one application (`POST /api/snapshots/<name>/restore` with `only` and `app`). Master only is a master save, checked first and kept in master history. One application writes only that folder, keeps its `tracking.yaml` like a full restore, and is refused while the application is submitted. Each takes a snapshot first, but only once its checks pass.
+
 The app's scripts load as plain globals, so a new top-level name must not repeat one in another script or the same file. A test checks this.
 
 ### Submitted applications

@@ -121,7 +121,7 @@ async function route() {
   saveListing();
   const go = a === "app" && b ? showEditor(b, c || "resume")
     : a === "master" ? showMaster(["raw", "gaps", "history"].includes(b) ? b : "bullets")
-    : a === "snapshots" ? showSnapshots()
+    : a === "snapshots" ? (b ? showSnapshot(b) : showSnapshots())
     : showHome(["list", "timeline", "stats"].includes(a) ? a : "board");
   go.catch((e) => view(`<div class="page"><div class="card"><div class="bd">${esc(e.message)}</div></div></div>`));
 }
@@ -1720,25 +1720,32 @@ function renderChanges() {
   if (!el) return;
   const c = S.app.changes;
   if (!c) return (el.innerHTML = "");
-  const rows = (items, html) => items?.length ? items.map(html).join("") : "";
-  const group = (title, list) => (list ? `<div><strong>${esc(title)}</strong><ul class="fit-list">${list}</ul></div>` : "");
-  const bullet = (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}</li>`;
+  el.innerHTML = `<details class="changes" ${S.ui.changesOpen ? "open" : ""}>
+    <summary><strong>Changed since ${esc(c.since)}</strong> <span class="muted">${esc(changeCounts(c))}</span></summary>
+    <div class="stack">${changeGroups(c)}</div>
+  </details>`;
+  el.firstElementChild.ontoggle = (e) => (S.ui.changesOpen = e.target.open);
+}
+
+// studio/changes.py `compare` output: a one-line count, and the groups in full.
+function changeCounts(c) {
   const counts = [["added", c.added], ["removed", c.removed], ["moved", c.moved], ["reworded", c.reworded]]
     .filter(([, v]) => v?.length).map(([k, v]) => `${v.length} ${k}`);
   if (c.fields?.length) counts.push(plural(c.fields.length, "other change"));
   if (c.letter?.length) counts.push("letter changed");
-  el.innerHTML = `<details class="changes" ${S.ui.changesOpen ? "open" : ""}>
-    <summary><strong>Changed since ${esc(c.since)}</strong> <span class="muted">${esc(counts.join(", "))}</span></summary>
-    <div class="stack">
-      ${group("Added", rows(c.added, bullet))}
-      ${group("Removed", rows(c.removed, bullet))}
-      ${group("Moved", rows(c.moved, bullet))}
-      ${group("Reworded", rows(c.reworded, (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}<div class="faint">Was: ${esc(b.before)}</div></li>`))}
-      ${group("Other", rows(c.fields, (f) => `<li>${esc(f.label)}: ${esc(f.after)}<div class="faint">Was: ${esc(f.before)}</div></li>`))}
-      ${group("Cover letter", rows(c.letter, (p) => `<li><span class="pill ${p.change === "added" ? "good" : "plain"}">${p.change === "added" ? "New" : "Removed"}</span> ${esc(p.text)}</li>`))}
-    </div>
-  </details>`;
-  el.firstElementChild.ontoggle = (e) => (S.ui.changesOpen = e.target.open);
+  return counts.join(", ");
+}
+
+function changeGroups(c) {
+  const rows = (items, html) => items?.length ? items.map(html).join("") : "";
+  const group = (title, list) => (list ? `<div><strong>${esc(title)}</strong><ul class="fit-list">${list}</ul></div>` : "");
+  const bullet = (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}</li>`;
+  return `${group("Added", rows(c.added, bullet))}
+    ${group("Removed", rows(c.removed, bullet))}
+    ${group("Moved", rows(c.moved, bullet))}
+    ${group("Reworded", rows(c.reworded, (b) => `<li><span class="muted">${esc(b.where)}:</span> ${esc(b.text)}<div class="faint">Was: ${esc(b.before)}</div></li>`))}
+    ${group("Other", rows(c.fields, (f) => `<li>${esc(f.label)}: ${esc(f.after)}<div class="faint">Was: ${esc(f.before)}</div></li>`))}
+    ${group("Cover letter", rows(c.letter, (p) => `<li><span class="pill ${p.change === "added" ? "good" : "plain"}">${p.change === "added" ? "New" : "Removed"}</span> ${esc(p.text)}</li>`))}`;
 }
 
 ON_OUTSIDE_EDIT.blocked = () =>
@@ -2951,13 +2958,14 @@ async function showSnapshots() {
     <li>
       <div class="grow"><div class="mono">${esc(s.name)}</div>
         <div class="muted" style="font-size:12px">${plural(s.files, "file")} · ${(s.size / 1024).toFixed(0)} KB · ${ago(s.created)}</div></div>
-      <button data-restore="${esc(s.name)}">Restore</button>
+      <a class="btn" href="#/snapshots/${enc(s.name)}" title="See what restoring it would change, then restore all of it, the master or one application">Review and restore</a>
     </li>`).join("");
   view(`<div class="page stack">
     <section class="card">
       <div class="hd"><h1>Snapshots</h1></div>
       <div class="bd stack">
         <p class="muted" style="margin:0">A snapshot zips <code>master.yaml</code>, every application folder (without PDFs), the templates${S.init.example ? "" : ", <code>Local/</code> and <code>CLAUDE.local.md</code>"} into <code>snapshots/</code>. Take one before a big change.
+        Review a snapshot to see what restoring it would change, then restore all of it, only the master, or one application.
         Restoring writes those files back over the current ones. It takes a new snapshot first, and files created after the snapshot are left alone.
         Tracking history stays as it is now, because it records what really happened; a snapshot's copy comes back only for an application that has none, such as a deleted one.
         Separately, every save of <code>master.yaml</code> keeps the previous version in <code>snapshots/master-history/</code>.</p>
@@ -2967,7 +2975,6 @@ async function showSnapshots() {
     <section class="card">${snapshots.length ? `<ul class="snap-list">${rows}</ul>` : `<div class="empty">No snapshots yet.</div>`}</section>
   </div>`);
   $("#snap-create").onclick = () => takeSnapshot($("#snap-label").value);
-  document.querySelectorAll("[data-restore]").forEach((b) => (b.onclick = () => restoreSnapshot(b.dataset.restore)));
 }
 
 async function takeSnapshot(label = "") {
@@ -2981,18 +2988,88 @@ async function takeSnapshot(label = "") {
   }
 }
 
-async function restoreSnapshot(name) {
-  if (!await confirmDlg({ title: `Restore ${name}?`, body: "This writes the snapshot's files over your current master.yaml, applications and templates. Tracking history stays as it is now, unless an application has none (a deleted one coming back). A snapshot of the current state is taken first.", ok: "Restore", danger: true })) return;
+const FILE_CHANGE = { added: ["New", "good"], changed: ["Changed", "warn"], kept: ["Kept as now", "plain"] };
+
+// One snapshot: what restoring it would change, part by part, with a restore button for each.
+async function showSnapshot(name) {
+  S.app = null;
+  view(`<div class="page"><p class="muted">Comparing the snapshot with your files…</p></div>`);
+  const p = await api("GET", `/api/snapshots/${enc(name)}`);
+  if (decodeURIComponent(location.hash) !== `#/snapshots/${name}`) return;  // left while it loaded
+  const fileList = (files) => {
+    const shown = files.filter((f) => f.change !== "same");
+    return shown.length ? `<ul class="fit-list file-list">${shown.map((f) => `<li><span class="pill ${FILE_CHANGE[f.change][1]}">${FILE_CHANGE[f.change][0]}</span> <code>${esc(f.path)}</code></li>`).join("")}</ul>` : "";
+  };
+  const m = p.master;
+  const masterBody = !m ? `<p class="muted" style="margin:0">This snapshot has no master.yaml.</p>`
+    : m.same ? `<p class="muted" style="margin:0">Same as the master now.</p>`
+    : `${masterDiff(m)}${m.problem ? `<p class="fit-note"><span class="pill bad">Cannot restore on its own</span> ${esc(m.problem)}</p>` : ""}`;
+  const changedApps = p.apps.filter((a) => a.changed);
+  const sameApps = p.apps.length - changedApps.length;
+  const appCard = (a) => {
+    const label = [a.studio, a.role].filter(Boolean).join(", ") || a.name;
+    const pills = [!a.exists ? `<span class="pill good">Deleted since, comes back</span>` : "",
+      a.submitted ? `<span class="pill warn">Submitted now</span>` : ""].join(" ");
+    const changes = a.changes ? `<details class="changes"><summary><strong>On the page</strong> <span class="muted">${esc(changeCounts(a.changes))}</span></summary><div class="stack">${changeGroups(a.changes)}</div></details>` : "";
+    return `<li data-snap-app="${esc(a.name)}">
+      <div class="row"><div class="grow"><strong>${esc(label)}</strong> <span class="muted mono" style="font-size:12px">${esc(a.name)}</span> ${pills}</div>
+        <button class="small" data-snap-act="app" ${a.submitted ? "disabled" : ""} title="${a.submitted ? "Unsubmit it first" : "Restore this application's folder only"}">Restore this application</button></div>
+      <div class="stack" style="margin-top:8px">${changes}${fileList(a.files)}
+        ${a.problem ? `<p class="fit-note"><span class="pill ${a.submitted ? "warn" : "bad"}">${a.submitted ? "Submitted" : "Check first"}</span> ${esc(a.problem)}</p>` : ""}</div>
+    </li>`;
+  };
+  const otherChanged = p.other.filter((f) => f.change !== "same");
+  const parts = [m && !m.same ? "the master" : "", changedApps.length ? plural(changedApps.length, "application") : "",
+    otherChanged.length ? plural(otherChanged.length, "other file") : ""].filter(Boolean);
+  view(`<div class="page stack snap-review" data-snap="${esc(name)}">
+    <section class="card">
+      <div class="hd"><a href="#/snapshots" class="btn ghost">← Snapshots</a><h1 class="mono" style="font-size:16px">${esc(name)}</h1></div>
+      <div class="bd stack">
+        <p style="margin:0">${parts.length ? `Restoring everything would change ${esc(parts.join(", "))}.` : "Your files match this snapshot. Restoring it would change nothing."}
+          <span class="muted">Files created since the snapshot stay, tracking history stays as it is now, and a snapshot of the current state is taken first.</span></p>
+        <div class="row"><button class="danger" data-snap-act="all" ${parts.length ? "" : "disabled"}>Restore everything</button></div>
+      </div>
+    </section>
+    <section class="card">
+      <div class="hd"><h2>Master</h2><span class="grow"></span>
+        ${m && !m.same ? `<button class="small" data-snap-act="master" ${m.problem ? "disabled" : ""} title="Restore master.yaml only, as a master save">Restore only the master</button>` : ""}</div>
+      <div class="bd stack">${masterBody}</div>
+    </section>
+    <section class="card">
+      <div class="hd"><h2>Applications</h2><span class="muted">${sameApps && changedApps.length ? `${plural(sameApps, "other application")} ${sameApps === 1 ? "matches" : "match"} the snapshot` : ""}</span></div>
+      ${changedApps.length ? `<ul class="snap-list snap-apps">${changedApps.map(appCard).join("")}</ul>`
+        : `<div class="empty">${p.apps.length ? `Every application in the snapshot matches your files.` : "The snapshot has no applications."}</div>`}
+    </section>
+    ${otherChanged.length ? `<section class="card"><div class="hd"><h2>Other files</h2><span class="muted">templates, notes and settings, restored only with everything</span></div><div class="bd">${fileList(p.other)}</div></section>` : ""}
+  </div>`);
+}
+
+async function restoreSnapshot(name, only, app) {
+  const what = only === "master" ? "only the master" : only === "app" ? `only ${app}` : "everything";
+  const body = only === "master" ? "master.yaml goes back to the snapshot's copy. It is saved like any master edit, so the current one is kept in the master history too."
+    : only === "app" ? `The files in applications/${app} go back to the snapshot's copies. Tracking history stays as it is now. Other applications and the master are left alone.`
+    : "This writes the snapshot's files over your current master.yaml, applications and templates. Tracking history stays as it is now, unless an application has none (a deleted one coming back).";
+  if (!await confirmDlg({ title: `Restore ${what}?`, body: `${body} A snapshot of the current state is taken first.`, ok: "Restore", danger: !only })) return;
   try {
-    const r = await api("POST", `/api/snapshots/${enc(name)}/restore`);
+    const r = await api("POST", `/api/snapshots/${enc(name)}/restore`, only ? { only, app } : {});
     S.app = null;
+    S.master = null;
+    S.versions = { ...S.versions, ...r.versions };
     const kept = r.kept_tracking ? ` Kept the current tracking history for ${plural(r.kept_tracking, "application")}.` : "";
-    toast(`Restored ${plural(r.restored, "file")}.${kept} Previous state saved as ${esc(r.backup)}.`, false, 7000);
-    showSnapshots();
+    toast(`Restored ${plural(r.restored, "file")}.${kept} Previous state saved as ${esc(r.backup)}.`, false, 8000);
+    showSnapshot(name);
   } catch (e) {
-    toast(esc(e.message), true);
+    toast(esc(e.message), true, 10000);
   }
 }
+
+document.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-snap-act]");
+  const page = b?.closest("[data-snap]");
+  if (!page) return;
+  const act = b.dataset.snapAct;
+  restoreSnapshot(page.dataset.snap, act === "all" ? null : act, b.closest("[data-snap-app]")?.dataset.snapApp);
+});
 
 // ---------- outside edits ----------
 
