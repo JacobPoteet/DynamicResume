@@ -15,6 +15,7 @@
   python build.py draft <app>          draft it with headless Claude Code, as the app does
   python build.py fit <app> [--report]   fit the resume to one page, or suggest bullets when it has room
   python build.py prep <app> [--round N] [--show]   an interview prep sheet and thank-you email, by headless Claude
+  python build.py export <app> [--format txt|docx] [--out DIR]   plain text and DOCX copies (default build/<app>/export/)
   add --example to use examples/ (the public demo data) instead of your own
 
 In a linked git worktree, your data (data/, applications/, Local/, snapshots/) is read from
@@ -836,6 +837,21 @@ def run_draft(example, name):
         print_fit(res["fit"])
 
 
+def print_export(app, example, fmt=None, out=None):
+    """Plain text and DOCX copies of an application, from the data its PDFs use."""
+    from studio.export import FORMATS, export_app
+    sent = submission(app)
+    out = Path(out) if out else ROOT / "build" / app.name / "export"
+    written = export_app(app, workspace(example)[0], out, [fmt] if fmt else FORMATS)
+    print(f"Exported {app.name}" + (f" as sent on {sent.get('date')}" if sent else ""))
+    for p in written:
+        print(f"  {rel(p)}")
+    f = last_fit(app, example)
+    if f and (f["pages"] or 0) > 1:
+        warn("the last build of this resume ran over one page; the exports hold the same bullets")
+    return written
+
+
 def print_track(example, args):
     from studio.workspace import Workspace
     ws, app = Workspace(example), find_app(args.target, example)
@@ -924,6 +940,10 @@ def main():
     f = sub.add_parser("fit", parents=[common], help="fit a resume to one page, or suggest bullets when it has room")
     f.add_argument("target")
     f.add_argument("--report", action="store_true", help="only say what it would change; write nothing")
+    e = sub.add_parser("export", parents=[common], help="write plain text and DOCX copies of the resume and letter")
+    e.add_argument("target")
+    e.add_argument("--format", choices=["txt", "docx"], help="one format only (default both)")
+    e.add_argument("--out", help="the folder to write to (default build/<app>/export/)")
     args = ap.parse_args()
     example = getattr(args, "example", False)
     if HOME != ROOT and not example:
@@ -996,6 +1016,9 @@ def main():
             _, apps_dir = workspace(example)
             print(f"OK: {rel(apps_dir / name)}" + ("" if listing.strip() else " (paste the listing into listing.md)"))
             print(f"Next: python build.py{' --example' if example else ''} draft {name}")
+            return
+        if args.cmd == "export":
+            print_export(find_app(args.target, example), example, args.format, args.out)
             return
         if args.cmd == "draft":
             app = find_app(args.target, example)

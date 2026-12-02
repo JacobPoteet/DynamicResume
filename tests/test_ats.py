@@ -11,7 +11,8 @@ import yaml
 
 import build
 from conftest import EXAMPLE_APP, REPO
-from studio import send, server
+from studio import export, send, server
+from studio.export import pdf_text  # the editor's ATS view reads PDFs with this same function
 
 pytestmark = pytest.mark.typst
 APP = REPO / "examples" / "applications" / EXAMPLE_APP
@@ -34,11 +35,6 @@ def workdir(name):
     shutil.rmtree(d, ignore_errors=True)
     d.mkdir(parents=True)
     return d
-
-
-def pdf_text(path):
-    from pypdf import PdfReader
-    return "\n".join(page.extract_text() or "" for page in PdfReader(path).pages)
 
 
 def words(text):
@@ -74,6 +70,20 @@ def test_the_text_copied_for_forms_matches_the_pdfs(built, resume):
             assert words(line.removeprefix("- ")) in printed
     letter = words(pdf_text(built["letter"]))
     assert words(out["letter"]) in letter
+
+
+def test_the_exports_hold_the_words_the_pdfs_print(built, resume):
+    master = build.load_yaml(REPO / "examples" / "data" / "master.yaml")
+    tailor = build.load_yaml(APP / "tailor.yaml")
+    docs = export.documents(master, tailor, (APP / "cover-letter.md").read_text(encoding="utf-8"))
+    printed = words(resume)
+    for kind, text in docs["resume"][0]:
+        if kind in ("bullet", "title"):
+            assert words(text) in printed
+    letter = words(pdf_text(built["letter"]))
+    for kind, text in docs["letter"][0]:
+        if kind == "para":
+            assert words(text) in letter
 
 
 def test_the_demo_fits_one_page_without_wraps(built):
