@@ -21,6 +21,7 @@ from build import HOME, ROOT, BuildError
 from studio.draft import Drafts, claude_path
 from studio import export as export_tools
 from studio import gaps as gap_tools
+from studio import paragraphs as paragraph_tools
 from studio import prep as prep_tools
 from studio.fit import STOP, fit_app
 from studio.workspace import Workspace
@@ -370,6 +371,31 @@ def put_listing(s, body, q, name):
             s.ws.save_listing_spec(name, body["spec"])
         s.ws.mark_seen(name, files)
     return {"versions": s.versions(name)}
+
+
+# The cover letter paragraph library. Each write sends the version it last read, and a file
+# changed since (a text editor, Claude Code) comes back as a conflict instead of being overwritten.
+@route("GET", "/api/paragraphs")
+def get_paragraphs(s, body, q):
+    return paragraph_tools.listing(s.ws)
+
+
+@route("POST", "/api/paragraphs")
+def add_paragraph(s, body, q):
+    with LOCK:
+        return paragraph_tools.add(s.ws, body.get("paragraph"), body.get("version"))
+
+
+@route("PUT", "/api/paragraphs/([^/]+)")
+def update_paragraph(s, body, q, pid):
+    with LOCK:
+        return paragraph_tools.update(s.ws, pid, body.get("paragraph"), body.get("version"))
+
+
+@route("DELETE", "/api/paragraphs/([^/]+)")
+def delete_paragraph(s, body, q, pid):
+    with LOCK:
+        return paragraph_tools.delete(s.ws, pid, q.get("version", [None])[0])
 
 
 @route("GET", "/api/apps/([^/]+)/draft")

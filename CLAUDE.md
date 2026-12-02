@@ -53,16 +53,16 @@ When the user says they heard back ("Scopely rejected me yesterday"), log it wit
 
 ## Tailoring workflow (when the user pastes a job listing)
 
-In the app, "Create and draft with Claude" (or Redraft on the Listing tab) runs this workflow headlessly; so does `python build.py draft <app>`. `studio/draft.py` starts `claude -p` in the data home with read-only tools, so this file and `CLAUDE.local.md` apply. The prompt includes the studio's notes from `data/studios.yaml` and the gap topics already in use. Claude answers with one JSON object (listing requirements, tailor, cover letter body, gaps with topics, notes); the app drops any id the master does not have and writes `listing.yaml`, `tailor.yaml` and `cover-letter.md`. Claude's raw reply is kept in `build/studio/<app>/draft-reply.txt`. Redrafting takes a snapshot first. A draft is then fitted to the page (see Fitting to the page) and the result reports what changed.
+In the app, "Create and draft with Claude" (or Redraft on the Listing tab) runs this workflow headlessly; so does `python build.py draft <app>`. `studio/draft.py` starts `claude -p` in the data home with read-only tools, so this file and `CLAUDE.local.md` apply. The prompt includes the studio's notes from `data/studios.yaml`, the paragraph library from `data/paragraphs.yaml`, and the gap topics already in use. Claude answers with one JSON object (listing requirements, tailor, cover letter body, gaps with topics, notes); the app drops any id the master does not have and writes `listing.yaml`, `tailor.yaml` and `cover-letter.md`. Claude's raw reply is kept in `build/studio/<app>/draft-reply.txt`. Redrafting takes a snapshot first. A draft is then fitted to the page (see Fitting to the page) and the result reports what changed.
 
 When tailoring from a chat instead, follow these steps and also write `listing.yaml` so the app can show requirement coverage:
 
 1. Run `python build.py new "<studio>" "<role>" --listing -` with the listing on stdin. It creates `applications/<studio>-<role>/` with `listing.md` and a starter `tailor.yaml`. Folder and PDF names keep letters and digits in any script; a name of only symbols gets a generated folder (`app-1a2b3c4d`).
-2. Check `data/studios.yaml` for notes on the studio (games played, people known) to use in the letter.
+2. Check `data/studios.yaml` for notes on the studio (games played, people known) to use in the letter, and `data/paragraphs.yaml` for paragraphs the user reuses across letters.
 3. Read `data/master.yaml`. Pick bullets by tag match against the listing, then priority (1 = strongest). Order bullets within each position by relevance to the listing, not by priority alone.
 4. Write `tailor.yaml`: a `headline`, ordered bullet ids per position, `skills_first`, optional `overrides` and `short`. Never select a bullet and its `variant_of` partner together.
 5. Reword with `overrides` only where it helps match the listing's language. To save space, list a bullet under `short` (when the master has a `short` text) rather than pasting a shorter override. Never edit the master for one application.
-6. Write `cover-letter.md`: plain paragraphs separated by blank lines. It is not rendered as Markdown: syntax prints as typed, and the build warns about it. Set greeting and closing in `tailor.yaml` under `cover_letter`.
+6. Write `cover-letter.md`: plain paragraphs separated by blank lines. Reuse or adapt library paragraphs that fit, keeping to the facts they state. It is not rendered as Markdown: syntax prints as typed, and the build warns about it. Set greeting and closing in `tailor.yaml` under `cover_letter`.
 7. Run `python build.py build <folder>`. Confirm the output says 1 page for both PDFs. If over, it says about how many lines to cut: run `python build.py fit <folder> --report` to see what the fit rule would cut, then use `short` texts, trim the bullets the build lists as having nearly empty last lines, or cut bullets, using your judgment about the listing; do not shrink fonts. Fix any role line or headline it says wraps. If the last page is well under 90% full, say so and give the bullets `fit --report` suggests: the user may want to add one.
 8. Write `listing.yaml`, giving each gap a `topic` (reuse the topics other applications use), and tell the user which bullets were chosen and what the master cannot back up, so they can add bullets.
 
@@ -176,6 +176,17 @@ Optional, in `data/` (gitignored), edited on the Listing tab. Your notes about a
 ```yaml
 - studio: Sample Studio
   notes: games of theirs you have played, people you know there, why you want to work with them
+```
+
+## paragraphs.yaml
+
+Optional, in `data/` (gitignored), edited in the Paragraph library on the Cover letter tab (`studio/paragraphs.py`). Paragraphs you reuse across letters. Insert puts one into the letter, and drafts get them all as source text to reuse or adapt, never as facts to add to. Library text gets the letter's lint (em dashes, banned phrases, Markdown). Each app save keeps the file it replaces in `snapshots/paragraphs-history/` and refuses to write over an edit made outside the app.
+
+```yaml
+- id: why-games          # lowercase letters, digits and hyphens; made from the title when left blank
+  title: Why games
+  tags: [motivation]     # optional, for search
+  text: Plain sentences, as the letter should print them. A blank line starts another paragraph.
 ```
 
 ## Checks
