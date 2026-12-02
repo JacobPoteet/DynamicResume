@@ -1040,6 +1040,14 @@ class Workspace:
             out.append({"name": p.name, "files": n, "size": p.stat().st_size, "created": p.stat().st_mtime})
         return out
 
+    def _snapshot_dest(self, member):
+        """Where a snapshot entry restores to, refusing anything outside the data home or templates."""
+        base = ROOT if member.startswith("templates/") else self.home
+        dest = (base / member).resolve()
+        if base.resolve() not in dest.parents:
+            raise BuildError(f"snapshot entry outside the repo: {member}")
+        return dest
+
     def restore_snapshot(self, name):
         """Write the snapshot's files back over the current ones. Takes a snapshot first.
         Files created after the snapshot are left alone. So is an application's tracking.yaml:
@@ -1047,15 +1055,13 @@ class Workspace:
         copy is written only when there is none (a deleted application coming back)."""
         if not SNAP_NAME.match(name or "") or not (self.snap_dir / name).exists():
             raise BuildError(f"no snapshot named {name}")
-        backup = self.create_snapshot("before-restore")
         n = kept = 0
         apps = self.apps_dir.resolve()
         with zipfile.ZipFile(self.snap_dir / name) as z:
-            for member in z.namelist():
-                base = ROOT if member.startswith("templates/") else self.home
-                dest = (base / member).resolve()
-                if base.resolve() not in dest.parents:
-                    raise BuildError(f"snapshot entry outside the repo: {member}")
+            # Check every entry before writing any, so a bad one cannot leave a half-restored folder.
+            targets = [(member, self._snapshot_dest(member)) for member in z.namelist()]
+            backup = self.create_snapshot("before-restore")
+            for member, dest in targets:
                 if dest.name == tracking.FILE and dest.parent.parent == apps and dest.exists():
                     kept += 1
                     continue

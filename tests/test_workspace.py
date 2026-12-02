@@ -256,6 +256,20 @@ def test_restore_brings_back_tracking_for_a_deleted_application(ws):
     assert ws.track(ws.apps_dir / EXAMPLE_APP)["column"] == "screen"
 
 
+def test_restore_checks_every_entry_before_writing_any(ws):
+    import zipfile
+    ws.snap_dir.mkdir(parents=True, exist_ok=True)
+    name = "2026-01-01_120000_bad.zip"
+    with zipfile.ZipFile(ws.snap_dir / name, "w") as z:
+        z.writestr("data/master.yaml", "broken: true\n")  # a good entry first
+        z.writestr("../outside.txt", "nope")
+    before = ws.master_text()
+    with pytest.raises(build.BuildError, match="outside"):
+        ws.restore_snapshot(name)
+    assert ws.master_text() == before
+    assert not (ws.home.parent / "outside.txt").exists()
+
+
 def test_restore_refuses_unknown_names(ws):
     with pytest.raises(build.BuildError):
         ws.restore_snapshot("../../etc.zip")
