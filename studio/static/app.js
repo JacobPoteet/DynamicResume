@@ -1249,8 +1249,10 @@ function renderLetterLeft() {
     <label class="field">Letter body: plain paragraphs with a blank line between them. Markdown prints as typed.
       <textarea id="letter-text" placeholder="${S.init.claude ? "Draft with Claude on the Listing tab writes a first version here." : ""}">${esc(S.app.letter || "")}</textarea></label>
     <div class="muted" id="letter-count" style="font-size:12px"></div>
+    <section class="card lib" id="lib" aria-label="Paragraph library"></section>
   </div>`;
   countLetter();
+  renderLibrary();  // library.js
 }
 
 function countLetter() {

@@ -229,7 +229,7 @@ def test_the_app_scripts_share_one_scope_without_clashing():
     pattern = re.compile(r"^(?:async )?function (\w+)|^(?:const|let|class) (\w+)", re.M)
     names = []
     scripts = sorted((ROOT / "studio" / "static").glob("*.js"))
-    assert {"undo.js", "app.js", "tracker.js", "export.js"} <= {p.name for p in scripts}
+    assert {"undo.js", "app.js", "tracker.js", "export.js", "library.js"} <= {p.name for p in scripts}
     for script in scripts:
         text = script.read_text(encoding="utf-8")
         names += [a or b for a, b in pattern.findall(text)]

@@ -1,0 +1,15 @@
+# Fictional demo. Cover letter paragraphs you reuse: why games, how you work, what you did in a
+# genre. The Cover letter tab inserts them into a letter and edits this list, and drafts may reuse
+# or adapt them. Optional; data/paragraphs.yaml for your own.
+- id: why-games
+  title: Why games
+  tags: [motivation]
+  text: I started designing levels for a racing game mod in school, and the part I still enjoy most is watching a playtester take a corner I built and grin. That moment is what I design toward.
+- id: working-style
+  title: How I work
+  tags: [collaboration, process]
+  text: I prototype early and put rough builds in front of players before polishing anything. I write down what a feature is for, share it with engineering and art before the work starts, and change course when a playtest says I was wrong.
+- id: action-combat
+  title: Action and combat games
+  tags: [combat, genre]
+  text: On Dungeon Delvers I owned six enemy types and two boss encounters whose phases ease off when a party is struggling, and I scaled every fight for one to four players. That work taught me to read a fight from the player's side of the screen.

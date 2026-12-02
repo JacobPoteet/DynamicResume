@@ -508,6 +508,16 @@ button.ghost.quiet-danger:hover { color: var(--bad); background: var(--bad-soft)
 
 /* letter, listing, master */
 .letter textarea { min-height: 380px; font-size: 14px; }
+.lib > .hd h2 { margin: 0; font-size: 15px; }
+.lib > .hd input[type=search] { width: 160px; }
+.lib-intro { margin: 0; font-size: 12px; }
+.lib-item { padding: 10px 0; border-top: 1px solid var(--line); }
+.lib-item:first-child { border-top: 0; padding-top: 0; }
+.lib-item .row { flex-wrap: wrap; }
+.lib-text { margin: 6px 0 0; font-size: 13px; color: var(--muted); white-space: pre-line; }
+.lib-tag { font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--accent-soft); color: var(--muted); }
+.letter .lib-form textarea { min-height: 120px; }
+.lib-hint { font-size: 12px; }
 .listing textarea.raw { min-height: 260px; font-size: 13px; }
 .req-row { display: grid; grid-template-columns: 22px 1fr 180px 28px; gap: 6px; align-items: center; padding: 4px 0; }
 .req-row input[type=text] { font-size: 13px; padding: 4px 6px; }
@@ -638,3 +648,4 @@ div.field { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
   .pane { overflow: visible; }
 }
 .gap-closed > summary { cursor: pointer; color: var(--muted); font-size: 13px; margin: 6px 0; }
+.lib-acts { margin-left: auto; flex-wrap: nowrap !important; gap: 4px; }

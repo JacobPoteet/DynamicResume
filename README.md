@@ -47,6 +47,8 @@ Improving a bullet in the master improves it everywhere, and every application s
 
 **Studio notes.** Notes about a studio (games of theirs you've played, people you know there) live in `data/studios.yaml`, are edited on the Listing tab, and go into the draft for the cover letter. Renaming a studio in the editor brings its notes and PDFs along.
 
+**Paragraph library.** Paragraphs you reuse across letters (why games, how you work, what you did in a genre) live in `data/paragraphs.yaml`. The Cover letter tab lists them to insert into the letter, and adds, edits and deletes them. Drafts get the library as source text to reuse or adapt, and the build's em dash and banned phrase checks cover it too. `examples/data/paragraphs.yaml` shows the format.
+
 **Writing lint.** Builds flag em dashes and filler phrases ("leverage", "passionate about", "spearhead" and others) in resume and letter text.
 
 **ATS-friendly output.** Single column, real text, standard section names, no icons, and each role's company repeated so autofill parsers never mistake a team name for an employer. Template changes are checked with `pypdf` text extraction. PDFs carry a title and author, and contact and project URLs are links.

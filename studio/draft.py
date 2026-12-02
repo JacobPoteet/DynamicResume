@@ -15,6 +15,7 @@ import time
 
 import build
 from build import BuildError
+from studio import paragraphs
 from studio.fit import fit_app
 
 TIMEOUT_S = 600
@@ -24,7 +25,7 @@ DENY = ["Bash", "Edit", "Write", "NotebookEdit", "WebFetch", "WebSearch", "Agent
 PROMPT = """You are drafting a job application in this DynamicResume repo. Follow CLAUDE.md, and
 CLAUDE.local.md if it exists: its tailoring workflow, writing rules and personal rules all apply.
 
-Read {master} (the master career data) and {listing} (the job listing).{existing}{studio}
+Read {master} (the master career data) and {listing} (the job listing).{existing}{studio}{library}
 
 Do not create or edit any files. Reply with only one JSON object, no prose and no code fence:
 {{
@@ -115,8 +116,14 @@ class Drafts:
         notes = self.ws.studio_notes((tailor.get("target") or {}).get("studio"))
         studio = (f"\n\nYour notes about this studio, from {rel(self.ws.studios_path)}, for the cover letter "
                   f"(use only what fits; never invent more):\n{notes}") if notes else ""
+        paras = paragraphs.prompt_text(self.ws)
+        library = (f"\n\nParagraphs the person wrote to reuse in cover letters, from {rel(paragraphs.path(self.ws))}. "
+                   "Use the ones that fit this listing, word for word or adapted to the studio and role, and leave out "
+                   "the rest. They are source text, not more facts: keep to what each one says, and never add a game, "
+                   "studio, person, number or result it does not state. In notes, name the ids you used."
+                   f"\n\n{paras}") if paras else ""
         return PROMPT.format(master=rel(self.ws.master_path), listing=rel(app / "listing.md"),
-                             existing=existing, studio=studio, template=build.DEFAULT_TEMPLATE,
+                             existing=existing, studio=studio, library=library, template=build.DEFAULT_TEMPLATE,
                              topics=", ".join(self.ws.gap_topics()) or "none yet")
 
     def _run(self, name, exe, job):
