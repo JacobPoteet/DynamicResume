@@ -31,3 +31,9 @@ The Send dialog (`openSend` in `tracker.js`; the element is in `index.html`, so 
 **Export.** The editor's Export button (`openExport` in `export.js`, its own script, and `#export-dlg` in `index.html`) works on drafts and submitted applications alike. It downloads the resume and letter as DOCX or text (`GET /api/apps/<name>/export/<kind>.<fmt>`, fetched so an error shows in the dialog) and shows what `export.pdf_text` reads from each PDF (`GET /api/apps/<name>/ats-text`), flagged when the PDF is out of date. A submitted application reads its frozen tailor, letter, master and PDFs. Neither route writes a file.
 
 **Changes since the last version.** Each real build keeps a copy of `tailor.yaml` and the letter in `<app>.versions.json` beside the fit record, holding the latest two that differ, and a redraft keeps the version it replaces. The Resume tab shows what differs (`studio/changes.py`) from the latest copy, or from the one before it when the files match the latest, so a rewrite from a chat still shows after it is built. An application with no earlier copy shows nothing.
+
+**Studio rename.** Renaming the studio through the app (saved when you leave the field) renames the PDFs in the application folder and moves its `studios.yaml` notes if the new name has none. The notes stay under the old name too while another application uses it, and `submitted/` is never touched. A rename in a text editor does neither: build again, and move the notes by hand.
+
+**Gaps.** Master, Gaps groups every application's gaps by topic and ranks them by how many applications raised them. What the user decided about each topic (`done` or `not-me`, the date, and the bullet that closed it) lives in `data/gaps.yaml`, which `studio/gaps.py` reads and writes.
+
+**Paragraph library saves.** Each app save keeps the file it replaces in `snapshots/paragraphs-history/` and refuses to write over an edit made outside the app.

@@ -17,3 +17,17 @@ paths:
 - `docs/`: the GitHub Pages project page, served from `main` /docs with no build step (`index.html`, `assets/`, `img/`), plus the README screenshots. Screenshots come from the demo (`python build.py --example serve`); never use real data. Phrases meant to be public, like the author credit, go in `scripts/public-terms.txt` so the privacy check's `PRIVATE_TERMS` skip them.
 - `templates/common.typ`: gray header band, fonts and page setup for the older `resume.typ` only. All templates read `sys.inputs.data` (resolved JSON in `build/`) and take the page size from its `paper` field.
 - Keep resumes ATS friendly: single column, real text, no icons, standard section names, no multi-column rows outside the right-aligned dates, and Skills before Projects (a standard heading closes Experience, so parsers do not fold projects into the last job), section-heading letter spacing at 0.08em or less (wider spacing extracts as "E X P E R I E N C E"). Check with `pypdf`'s `extract_text()` after a template change. The DOCX export follows the same rules: one column, Word's Title, Heading 1 and List Bullet styles, Calibri, no tables, text boxes, headers or footers. PDFs carry a title and author, and contact and project URLs are links.
+
+## Headless drafts
+
+`studio/draft.py` starts `claude -p` in the data home with read-only tools. The prompt includes the studio's notes from `data/studios.yaml`, the paragraph library from `data/paragraphs.yaml`, and the gap topics already in use. Claude answers with one JSON object (listing requirements, tailor, cover letter body, gaps with topics, notes); the app drops any id the master does not have and writes `listing.yaml`, `tailor.yaml` and `cover-letter.md`. Claude's raw reply is kept in `build/studio/<app>/draft-reply.txt`. Redrafting takes a snapshot first. A draft is then fitted to the page and the result reports what changed.
+
+## Fitting to the page
+
+`studio/fit.py` is one rule used three ways: the editor's Fit to page button (`POST /api/apps/<name>/fit`, with Undo and a report panel), `python build.py fit`, and after every headless draft. It renders the resume and measures it with the page data the templates report.
+
+- Over one page: it applies `short` texts one at a time, skipping any that save no line, then cuts one bullet at a time until it fits, then gives back any cut or short text that turned out not to be needed. It never rewords, never changes fonts, and only removes bullets, so it cannot create a `variant_of` pair. A cut bullet's override and `short` entry go with it.
+- Cut order, first to go: listing relevance (a must-have requirement scores 2 and a nice-to-have 1; with no requirements, words and tags shared with the listing, the same score the Resume tab ranks by), then priority, then older positions, projects before positions, and later bullets. The only bullet behind a must-have goes last. A position always keeps one bullet; a project with none left leaves the page. If that is still too long, the report says so.
+- Under 90% full: it suggests up to three unselected bullets from positions and projects already on the page that a test render shows still fit, and never adds them itself. Either side of a `variant_of` pair is never suggested.
+
+The report lists what was shortened and cut, and any requirement that lost its coverage. Because a cut may remove something the letter mentions, it says to check the letter.
